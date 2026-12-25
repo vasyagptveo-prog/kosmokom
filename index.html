@@ -1,0 +1,1226 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="theme-color" content="#070816">
+<title>Космоком: из камешка в галактику</title>
+<meta name="description" content="Начните крошечным астероидом, впитывайте камни и дорастите до Солнца, чёрной дыры и галактики. Бесплатно, прямо в браузере.">
+<link rel="icon" type="image/png" href="icon.png">
+<link rel="apple-touch-icon" href="icon.png">
+<link rel="canonical" href="https://xn--e1ajghbqdgc4g.xn--p1ai/">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Космоком: из камешка в галактику">
+<meta property="og:description" content="Начните крошечным астероидом, впитывайте камни и дорастите до Солнца, чёрной дыры и галактики. Бесплатно, прямо в браузере.">
+<meta property="og:url" content="https://xn--e1ajghbqdgc4g.xn--p1ai/">
+<meta property="og:image" content="https://xn--e1ajghbqdgc4g.xn--p1ai/cover.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<style>
+  html, body { margin: 0; height: 100%; background: #070816; overflow: hidden; overscroll-behavior: none; }
+  canvas { display: block; position: fixed; inset: 0; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; image-rendering: pixelated; }
+</style>
+</head>
+<body>
+<canvas id="game" role="img" aria-label="Космоком: астероид собирает камни и растёт"></canvas>
+<script>
+"use strict";
+const $engine = (() => {
+// Правила игры без экрана и звука.
+// Мир измеряется в своих единицах, а камера отдаляется с каждым этапом.
+// Все скорости и расстояния заданы в пикселях экрана и переводятся через px().
+
+const STEP = 1 / 60;
+// Этапы: малый астероид, большой астероид, Луна, Марс, Земля, Нептун, Юпитер, Солнце,
+// красный гигант, нейтронная звезда, чёрная дыра, галактика. Дальше галактика растёт
+// бесконечно, а партия кончается только гибелью.
+const STAGES = 12;
+const SUN = 7;
+const NEED = [10, 15, 20, 25, 30, 34, 38, 40, 42, 44, 46, 50];
+const needOf = (stage) => NEED[Math.min(stage, STAGES - 1)];
+// Чем новые формы отличаются в игре: множители скорости и дальности притяжения
+const TRAITS = { 8: { pull: 2.2 }, 9: { speed: 1.25 }, 10: { pull: 5 } };
+const traitOf = (stage) => ({ speed: 1, pull: 1, ...(TRAITS[stage] ?? (stage >= STAGES - 1 ? { speed: 1.15, pull: 3 } : {})) });
+const RUSH = 190;                 // предел прибавки к скорости опасных тел
+// Улучшения за звёздную пыль: цена каждого уровня. Без них сложность эталонная
+const UPGRADES = { pull: [40, 120, 300, 600], dash: [60, 250, 600], heal: [50, 200, 450], life: [200, 700], start: [80, 300, 700] };
+const STAGE_DUST = 10;     // пыль за каждый новый этап, а за камень - одна
+const DASH_WAIT = [0, 6, 4.5, 3.2], DASH_SPEED = 270, DASH_SAFE = 0.35;
+const level = (g, key) => g.up[key] ?? 0;
+const canDash = (g) => level(g, 'dash') > 0 && g.dashWait <= 0;
+const dashPart = (g) => 1 - Math.max(0, g.dashWait) / (DASH_WAIT[level(g, 'dash')] || 1);
+// Сколько камней затягивает трещину: 5 в начале и 19 на Юпитере
+const healNeed = (g) => Math.ceil(needOf(g.stage) * (0.5 - 0.07 * level(g, 'heal')));
+const SWELL = 0.2;         // настолько игрок раздувается к концу этапа
+const SAFE_TIME = 1.7;     // неуязвимость после удара, секунд
+const SPEED = 80, ACCEL = 5.5;
+const EDIBLE = 0.8;               // меньше этой доли твоего размера - можно собирать
+const PULL = 14;                  // на таком расстоянии камни сами тянутся к игроку
+const FOOD_AREA = 10500;          // один камень на столько квадратных пикселей
+const PREY = 4;
+const NEAR_FOOD = 6;              // столько камней лежит рядом в начале каждого этапа
+const DANGER_AREA = [52000, 40000, 32000, 26500, 22500, 20000, 18000, 23000, 27000, 30000, 35000, 38000];
+
+const radiusOf = (tier) => 8 * 1.55 ** tier;
+const screenRadius = (stage) => 9 + Math.min(stage, SUN) * 0.8;
+const zoomOf = (stage) => screenRadius(stage) / radiusOf(stage);
+
+function hashSeed(text) {
+  let h = 2166136261;
+  for (let i = 0; i < text.length; i++) { h ^= text.charCodeAt(i); h = Math.imul(h, 16777619); }
+  return h >>> 0;
+}
+function rand(g) {
+  g.rng = (g.rng + 0x6d2b79f5) >>> 0;
+  let t = g.rng;
+  t = Math.imul(t ^ (t >>> 15), t | 1);
+  t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+}
+const between = (g, a, b) => a + rand(g) * (b - a);
+const px = (g, v) => v / zoomOf(g.stage);
+
+function createGame({ seed, view = { w: 216, h: 400 }, up = {} }) {
+  const g = {
+    rng: hashSeed(seed), time: 0, nextId: 1, stage: up.start ?? 0, up: { ...up }, lives: up.life ?? 0, dust: 0, dashWait: 0, got: 0, total: 0, score: 0, hits: 0,
+    x: 0, y: 0, vx: 0, vy: 0, rot: 0, spin: 0.6, stones: [], cracked: false, healed: 0, safe: 0,
+    things: [], over: false, view,
+  };
+  populate(g, true);
+  return g;
+}
+
+const isDanger = (g, e) => e.r >= radiusOf(g.stage) * EDIBLE;
+const reachOf = (g) => px(g, Math.hypot(g.view.w, g.view.h) / 2);
+
+function addThing(g, danger, first) {
+  const reach = reachOf(g), a = rand(g) * Math.PI * 2, near = first ? px(g, 45) : reach * 1.08;
+  // В начале партии камни уже вокруг игрока, а опасные тела только за экраном
+  const inner = danger ? reach * 1.08 : near, outer = first === 'near' ? px(g, 100) : reach * 1.45;
+  const d = Math.sqrt(between(g, inner ** 2, outer ** 2));
+  const e = { id: g.nextId++, x: g.x + Math.cos(a) * d, y: g.y + Math.sin(a) * d, rot: rand(g) * 6.28, spin: between(g, -1.2, 1.2), variant: Math.floor(rand(g) * 5), lock: 0, safe: 0, value: 1, born: first ? g.time : -9, used: false };
+  if (danger) {
+    const roll = rand(g);
+    // До Солнца крупнее Солнца никого нет
+    const tier = Math.min(g.stage < SUN ? SUN : Infinity, g.stage + (roll < 0.66 ? 0 : roll < 0.92 || g.stage === 0 || (g.stage >= SUN && roll < 0.98) ? 1 : 2));
+    // Летят примерно в сторону игрока, но с промахом, чтобы можно было увернуться
+    // и чем дальше после Солнца, тем точнее целятся
+    const miss = Math.max(0.45, 1.2 - Math.max(0, g.stage - SUN) * 0.07);
+    const dir = a + Math.PI + between(g, -miss, miss), v = px(g, between(g, 13, 27) + Math.min(RUSH, g.stage * 6 + Math.max(0, g.stage - SUN) * 5)) / (1 + (tier - g.stage) * 0.35);
+    Object.assign(e, { kind: 'body', tier, r: radiusOf(tier), vx: Math.cos(dir) * v, vy: Math.sin(dir) * v, value: 2 });
+  } else {
+    const v = px(g, between(g, 0, 9)), dir = rand(g) * 6.28;
+    Object.assign(e, { kind: 'rock', tier: -1, r: radiusOf(g.stage) * between(g, 0.3, 0.5), vx: Math.cos(dir) * v, vy: Math.sin(dir) * v });
+  }
+  if (danger && g.things.some((t) => t.kind === 'body' && Math.hypot(t.x - e.x, t.y - e.y) < t.r + e.r + px(g, 6))) return;
+  g.things.push(e);
+}
+
+const worldArea = (g) => Math.PI * (reachOf(g) * 1.45 * zoomOf(g.stage)) ** 2;
+const foodLimit = (g) => Math.round(worldArea(g) / FOOD_AREA);
+
+function populate(g, first = false) {
+  const reach = reachOf(g), area = worldArea(g);
+  const far = (reach * 1.6) ** 2;
+  g.things = g.things.filter((e) => (e.x - g.x) ** 2 + (e.y - g.y) ** 2 < far && e.r * zoomOf(g.stage) > 1.6);
+  // На большом экране опасность видна сразу со всех сторон, поэтому там просторнее
+  const thin = Math.min(1, (97200 / (g.view.w * g.view.h)) ** 0.32);
+  let danger = 0;
+  for (const e of g.things) if (isDanger(g, e)) danger++;
+  let food = g.things.length - danger;
+  const wantFood = foodLimit(g), wantDanger = Math.round(area * thin / DANGER_AREA[Math.min(g.stage, DANGER_AREA.length - 1)]);
+  for (let i = 0; first && i < NEAR_FOOD; i++, food++) addThing(g, false, 'near');
+  while (food++ < wantFood) addThing(g, false, first);
+  while (danger++ < wantDanger) addThing(g, true, first);
+}
+
+// Впитанные камни раздувают игрока. Предел 20% выбран так, чтобы ровесник
+// оставался опасным и на глаз: он всё ещё больше 80% размера игрока.
+const bulk = (g) => radiusOf(g.stage) * (1 + SWELL * Math.min(1, g.got / needOf(g.stage)));
+const touches = (g, e, slack) => Math.hypot(e.x - g.x, e.y - g.y) < bulk(g) + e.r - slack;
+
+// ix, iy - куда направлен палец или мышь, длина от 0 до 1
+function step(g, ix = 0, iy = 0, dash = false) {
+  const events = [];
+  if (g.over) return events;
+  g.time += STEP;
+  g.safe = Math.max(0, g.safe - STEP);
+  const len = Math.hypot(ix, iy);
+  if (len > 1) { ix /= len; iy /= len; }
+  const trait = traitOf(g.stage), top = px(g, SPEED * trait.speed);
+  g.vx += (ix * top - g.vx) * ACCEL * STEP;
+  g.vy += (iy * top - g.vy) * ACCEL * STEP;
+  g.dashWait = Math.max(0, g.dashWait - STEP);
+  if (dash && canDash(g)) {
+    // Рывок летит туда, куда ведут, а без управления - по ходу движения. На миг игрок неуязвим
+    const dx = len > 0.1 ? ix : g.vx, dy = len > 0.1 ? iy : g.vy, d = Math.hypot(dx, dy);
+    if (d > 0) {
+      g.vx = (dx / d) * px(g, DASH_SPEED); g.vy = (dy / d) * px(g, DASH_SPEED);
+      g.dashWait = DASH_WAIT[level(g, 'dash')]; g.safe = Math.max(g.safe, DASH_SAFE);
+      events.push({ type: 'dash', x: g.x, y: g.y });
+    }
+  }
+  g.x += g.vx * STEP; g.y += g.vy * STEP;
+  g.spin += ((g.vx / top) * 1.8 + 0.25 - g.spin) * 2 * STEP;
+  g.rot += g.spin * STEP;
+
+  const pull = px(g, Math.min(110, PULL * trait.pull * (1 + 0.5 * level(g, 'pull')))), size = bulk(g), eaten = [];
+  let hit = null;
+  for (const e of g.things) {
+    e.lock = Math.max(0, e.lock - STEP);
+    if (e.life && (e.life -= STEP) <= 0) e.gone = true;
+    if (e.safe) e.safe = Math.max(0, e.safe - STEP);
+    if (e.drag) { e.vx *= 0.965; e.vy *= 0.965; }
+    e.x += e.vx * STEP; e.y += e.vy * STEP; e.rot += e.spin * STEP;
+    const dx = g.x - e.x, dy = g.y - e.y, d = Math.hypot(dx, dy) || 1;
+    if (isDanger(g, e)) {
+      if (!hit && g.safe <= 0 && touches(g, e, px(g, 1.5))) hit = e;
+    } else if (e.lock <= 0) {
+      const gap = d - size - e.r;
+      if (gap < pull) { const k = px(g, 70) * (1 - Math.max(0, gap) / pull) * STEP; e.x += (dx / d) * k; e.y += (dy / d) * k; }
+      if (touches(g, e, 0)) eaten.push(e);
+    }
+  }
+
+  clashes(g, events);
+
+  if (hit) return crash(g, hit, events);
+
+  for (const e of eaten) {
+    g.stones.push({ r: e.r, kind: e.kind, tier: e.tier, variant: e.variant, value: e.value });
+    g.got += e.value; g.total += e.value;
+    // За камни, которые уже собирали до удара, очков нет: врезаться нарочно невыгодно
+    const points = e.used ? 0 : e.value * 10 * (g.stage + 1);
+    g.score += points;
+    if (!e.used) g.dust += e.value;
+    events.push({ type: 'eat', x: e.x, y: e.y, thing: e, points, value: e.value, got: g.got, k: Math.min(1, g.got / needOf(g.stage)) });
+    if (g.cracked && (g.healed += e.value) >= healNeed(g)) { g.cracked = false; events.push({ type: 'heal' }); }
+  }
+  if (eaten.length) { const gone = new Set(eaten); g.things = g.things.filter((e) => !gone.has(e)); }
+
+  if (g.got >= needOf(g.stage)) grow(g, events);
+  populate(g, events.some((e) => e.type === 'grow'));
+  return events;
+}
+
+// Осколки не крупнее обычных камней, чтобы их всегда можно было съесть
+function shatter(g, e, count) {
+  // Осколков не бывает больше нормы, иначе после серии взрывов экран зарастает камнями
+  count = Math.min(count, Math.round(foodLimit(g) * 1.25) - g.things.filter((t) => t.kind === 'rock').length);
+  const turn = rand(g) * 6.28;
+  for (let i = 0; i < count; i++) {
+    const a = turn + (i / count) * 6.28 + between(g, -0.3, 0.3), v = px(g, between(g, 40, 100));
+    g.things.push({ id: g.nextId++, kind: 'rock', tier: -1, x: e.x + Math.cos(a) * e.r * 0.7, y: e.y + Math.sin(a) * e.r * 0.7, vx: Math.cos(a) * v, vy: Math.sin(a) * v,
+      r: Math.min(e.r * 0.45, radiusOf(g.stage) * between(g, 0.3, 0.5)), variant: Math.floor(rand(g) * 5), value: 1, rot: a, spin: between(g, -6, 6), lock: 0.5, drag: true, born: -9, used: false, life: between(g, 5, 8) });
+  }
+}
+
+// Удар по чужому телу. Правило то же, что у игрока: первый даёт трещину, второй убивает
+function hurt(g, e, events) {
+  if (e.safe > 0) return;
+  const dead = !!e.cracked;
+  e.cracked = true; e.safe = 1;
+  if (dead) e.gone = true;
+  shatter(g, e, dead ? 5 : 2);
+  events.push({ type: 'clash', x: e.x, y: e.y, r: e.r, tier: e.tier, variant: e.variant, dead });
+}
+
+function clashes(g, events) {
+  const all = g.things.filter((e) => e.kind === 'body');
+  for (let i = 0; i < all.length; i++) for (let j = i + 1; j < all.length; j++) {
+    const a = all[i], b = all[j], dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy) || 1, over = a.r + b.r - d;
+    if (over <= 0 || a.gone || b.gone) continue;
+    // Страдает тот, кто встретил тело своего размера или больше
+    const hurtA = b.r >= a.r * EDIBLE, hurtB = a.r >= b.r * EDIBLE, nx = dx / d, ny = dy / d;
+    if (hurtA) hurt(g, a, events);
+    if (hurtB) hurt(g, b, events);
+    const ma = a.r * a.r, mb = b.r * b.r, ka = mb / (ma + mb), kb = 1 - ka, closing = (a.vx - b.vx) * nx + (a.vy - b.vy) * ny;
+    a.x -= nx * over * ka; a.y -= ny * over * ka; b.x += nx * over * kb; b.y += ny * over * kb;
+    const push = Math.max(0, closing) * 1.7 + (closing > 0 ? px(g, 12) : 0);
+    a.vx -= nx * push * ka; a.vy -= ny * push * ka; b.vx += nx * push * kb; b.vy += ny * push * kb;
+  }
+  g.things = g.things.filter((e) => !e.gone);
+}
+
+function crash(g, e, events) {
+  g.hits++;
+  const dx = g.x - e.x, dy = g.y - e.y, d = Math.hypot(dx, dy) || 1, size = bulk(g);
+  // Ровеснику достаётся тоже, а тому, кто намного больше, всё равно
+  if (size >= e.r * EDIBLE) { hurt(g, e, events); g.things = g.things.filter((t) => !t.gone); }
+  const saved = g.cracked && g.lives > 0;
+  if (g.cracked && !saved) {
+    g.over = true;
+    events.push({ type: 'dead', x: g.x, y: g.y, stones: g.stones });
+    return events;
+  }
+  // Всё впитанное вылетает наружу, но это можно собрать снова
+  g.stones.forEach((s, i) => {
+    const a = (i / g.stones.length) * 6.28 + between(g, -0.25, 0.25), v = px(g, between(g, 90, 190));
+    g.things.push({ id: g.nextId++, x: g.x + Math.cos(a) * size * 0.8, y: g.y + Math.sin(a) * size * 0.8, vx: Math.cos(a) * v, vy: Math.sin(a) * v, r: s.r, kind: s.kind, tier: s.tier, variant: s.variant, value: s.value, rot: a, spin: between(g, -6, 6), lock: 0.7, safe: 1.5, drag: true, born: -9, used: true });
+  });
+  events.push({ type: 'crash', x: (g.x + e.x) / 2, y: (g.y + e.y) / 2, lost: g.got });
+  if (saved) { g.lives--; events.push({ type: 'saved' }); }
+  g.stones = []; g.got = 0;
+  g.cracked = true; g.healed = 0; g.safe = saved ? SAFE_TIME * 2 : SAFE_TIME;
+  g.vx = (dx / d) * px(g, 150); g.vy = (dy / d) * px(g, 150);
+  e.vx = -(dx / d) * px(g, 30); e.vy = -(dy / d) * px(g, 30);
+  return events;
+}
+
+function grow(g, events) {
+  const from = g.stage, before = g.things;
+  g.score += 100 * (g.stage + 1);
+  g.dust += STAGE_DUST;
+  g.stage++; g.stones = []; g.got = 0; g.cracked = false; g.safe = 2.2;
+  const news = { type: 'grow', from, stage: g.stage, dust: [] };
+  events.push(news);
+  if (g.stage === SUN) events.push({ type: 'sun' });
+  // Старые камни становятся пылью: на новом этапе нужны камни покрупнее
+  g.things = g.things.filter((e) => e.kind !== 'rock');
+  // Из тел, что были опасны, а теперь съедобны, остаются ближайшие: это награда,
+  // но на широком экране их не должно хватать на целый этап
+  const prey = g.things.filter((e) => !isDanger(g, e)).sort((a, b) => Math.hypot(a.x - g.x, a.y - g.y) - Math.hypot(b.x - g.x, b.y - g.y));
+  const extra = new Set(prey.slice(PREY));
+  g.things = g.things.filter((e) => !extra.has(e));
+  const left = new Set(g.things);
+  news.dust = before.filter((e) => !left.has(e));
+  // Ударная волна отталкивает всё опасное, чтобы новый этап не начался с удара
+  for (const e of g.things) {
+    if (!isDanger(g, e)) continue;
+    const dx = e.x - g.x, dy = e.y - g.y, d = Math.hypot(dx, dy) || 1;
+    if (d < px(g, 130)) { e.vx = (dx / d) * px(g, 45); e.vy = (dy / d) * px(g, 45); }
+  }
+}
+
+return { STEP, STAGES, SUN, needOf, traitOf, UPGRADES, STAGE_DUST, canDash, dashPart, healNeed, SWELL, SAFE_TIME, radiusOf, screenRadius, zoomOf, createGame, isDanger, bulk, step };
+})();
+const $i18n = (() => {
+const TEXT = {
+  ru: {
+    title: 'КОСМОКОМ', tagline: 'ИЗ КАМЕШКА В ГАЛАКТИКУ', play: 'ИГРАТЬ', again: 'ЕЩЁ РАЗ', resume: 'ПРОДОЛЖИТЬ',
+    best: 'РЕКОРД {0}', far: 'ЛУЧШИЙ РАЗМЕР: {0}', soundOn: 'ЗВУК ЕСТЬ', soundOff: 'БЕЗ ЗВУКА', paused: 'ПАУЗА',
+    stage: 'ЭТАП {0}', grown: 'ТЕПЕРЬ ТЫ — {0}!',
+    hintTouch: 'ВЕДИ ПАЛЬЦЕМ, КУДА ЛЕТЕТЬ', hintMouse: 'ЛЕТИ ЗА МЫШЬЮ', hintEat: 'СОБИРАЙ МЕЛКИЕ КАМНИ',
+    hintRed: 'ОТ КРАСНЫХ УВОРАЧИВАЙСЯ!', hintNew: 'БЫВШИЕ ОПАСНЫЕ ТЕПЕРЬ СЪЕДОБНЫ',
+    cracked: 'ТРЕЩИНА! СОБЕРИ ЕЩЁ {0}, ИНАЧЕ СМЕРТЬ', healed: 'ТРЕЩИНА ЗАТЯНУЛАСЬ',
+    dead: 'ТЫ РАЗБИЛСЯ', reached: 'ТВОЙ РАЗМЕР', stones: 'КАМНЕЙ {0} · ВРЕМЯ {1}', record: 'НОВЫЙ РЕКОРД!',
+    share: 'ПОДЕЛИТЬСЯ', copied: 'РЕЗУЛЬТАТ СКОПИРОВАН', copyFail: 'НЕ УДАЛОСЬ СКОПИРОВАТЬ', toMenu: 'В МЕНЮ',
+    names: ['АСТЕРОИД', 'БОЛЬШОЙ АСТЕРОИД', 'ЛУНА', 'МАРС', 'ЗЕМЛЯ', 'НЕПТУН', 'ЮПИТЕР', 'СОЛНЦЕ', 'КРАСНЫЙ ГИГАНТ', 'НЕЙТРОННАЯ ЗВЕЗДА', 'ЧЁРНАЯ ДЫРА', 'ГАЛАКТИКА'],
+    traits: ['НО ЭТО ТОЛЬКО НАЧАЛО!', 'ТВОЁ ПРИТЯЖЕНИЕ СТАЛО СИЛЬНЕЕ', 'ТЫ СТАЛ БЫСТРЕЕ', 'ВСЁ МЕЛКОЕ ЛЕТИТ К ТЕБЕ', 'ДАЛЬШЕ БЕСКОНЕЧНОСТЬ. ДЕРЖИСЬ!'],
+    dust: '+{0} ПЫЛИ', upgrades: 'УЛУЧШЕНИЯ', poor: 'НЕ ХВАТАЕТ ПЫЛИ', max: 'МАКС', saved: 'ЗАПАСНАЯ ЖИЗНЬ СПАСЛА!',
+    hintDashTouch: 'РЫВОК: КНОПКА СПРАВА ВНИЗУ', hintDashMouse: 'РЫВОК: ПРОБЕЛ ИЛИ КЛИК',
+    upNames: ['ПРИТЯЖЕНИЕ', 'РЫВОК', 'ЛЕЧЕНИЕ', 'ЗАПАСНАЯ ЖИЗНЬ', 'СКОРЫЙ СТАРТ'],
+    upTexts: ['КАМНИ ЛЕТЯТ К ТЕБЕ', 'ПРОЛЕТАЕШЬ СКВОЗЬ', 'НУЖНО МЕНЬШЕ КАМНЕЙ', 'ПЕРЕЖИВЁШЬ ГИБЕЛЬ', 'НАЧИНАЕШЬ КРУПНЕЕ'],
+    shareTitle: 'Космоком',
+  },
+  en: {
+    title: 'ROCKBALL', tagline: 'FROM A PEBBLE TO A GALAXY', play: 'PLAY', again: 'PLAY AGAIN', resume: 'CONTINUE',
+    best: 'BEST {0}', far: 'BIGGEST: {0}', soundOn: 'SOUND ON', soundOff: 'SOUND OFF', paused: 'PAUSED',
+    stage: 'STAGE {0}', grown: 'YOU ARE NOW: {0}!',
+    hintTouch: 'DRAG TO FLY', hintMouse: 'FLY AFTER THE MOUSE', hintEat: 'COLLECT SMALLER ROCKS',
+    hintRed: 'DODGE THE RED ONES!', hintNew: 'OLD ENEMIES ARE FOOD NOW',
+    cracked: 'CRACKED! GET {0} MORE OR DIE', healed: 'CRACK HEALED',
+    dead: 'YOU SHATTERED', reached: 'YOU GREW INTO', stones: 'ROCKS {0} · TIME {1}', record: 'NEW RECORD!',
+    share: 'SHARE', copied: 'RESULT COPIED', copyFail: 'COULD NOT COPY', toMenu: 'TO MENU',
+    names: ['ASTEROID', 'BIG ASTEROID', 'MOON', 'MARS', 'EARTH', 'NEPTUNE', 'JUPITER', 'SUN', 'RED GIANT', 'NEUTRON STAR', 'BLACK HOLE', 'GALAXY'],
+    traits: ['BUT THIS IS ONLY THE START!', 'YOUR PULL IS STRONGER', 'YOU ARE FASTER', 'SMALL THINGS FLY TO YOU', 'NOW IT IS ENDLESS. HOLD ON!'],
+    dust: '+{0} DUST', upgrades: 'UPGRADES', poor: 'NOT ENOUGH DUST', max: 'MAX', saved: 'YOUR SPARE LIFE SAVED YOU!',
+    hintDashTouch: 'DASH: BUTTON AT BOTTOM RIGHT', hintDashMouse: 'DASH: SPACE OR CLICK',
+    upNames: ['PULL', 'DASH', 'HEALING', 'SPARE LIFE', 'HEAD START'],
+    upTexts: ['ROCKS FLY TO YOU', 'FLY RIGHT THROUGH', 'FEWER ROCKS NEEDED', 'SURVIVE ONE DEATH', 'START OUT BIGGER'],
+    shareTitle: 'Rockball',
+  },
+};
+
+return { TEXT };
+})();
+const $font = (() => {
+// Пиксельный шрифт 5x7. Каждый символ - 7 строк, строка - одна цифра base32,
+// биты которой (16 8 4 2 1) обозначают закрашенные пиксели.
+const RAW = {
+  A: 'ehhvhhh', B: 'uhhuhhu', C: 'ehggghe', D: 'uhhhhhu', E: 'vgguggv', F: 'vgguggg', G: 'ehgnhhf',
+  H: 'hhhvhhh', I: 'e44444e', J: '72222ic', K: 'hikokih', L: 'ggggggv', M: 'hrllhhh', N: 'hhpljhh',
+  O: 'ehhhhhe', P: 'uhhuggg', Q: 'ehhhlid', R: 'uhhukih', S: 'fgge11u', T: 'v444444', U: 'hhhhhhe',
+  V: 'hhhhha4', W: 'hhhllla', X: 'hha4ahh', Y: 'hhha444', Z: 'v1248gv',
+  0: 'ehjlphe', 1: '4c4444e', 2: 'eh1248v', 3: 'v2421he', 4: '26aiv22', 5: 'vgu11he', 6: '68guhhe',
+  7: 'v124888', 8: 'ehhehhe', 9: 'ehhf12c',
+  'Б': 'vgguhhu', 'Г': 'vgggggg', 'Д': '6aaaavh', 'Ё': 'a0vgugv', 'Ж': 'lllelll', 'З': 'eh161he',
+  'И': 'hhjlphh', 'Й': 'a4hjlph', 'Л': '799999h', 'П': 'vhhhhhh', 'У': 'hhhf11e', 'Ф': '4ellle4',
+  'Ц': 'iiiiiv1', 'Ч': 'hhhf111', 'Ш': 'llllllv', 'Щ': 'lllllv1', 'Ъ': 'o88e99e', 'Ы': 'hhhpllp',
+  'Ь': 'ggguhhu', 'Э': 'eh171he', 'Ю': 'illtlli', 'Я': 'fhhf59h',
+  '.': '00000cc', ',': '0000c48', '!': '4444404', '?': 'eh12404', ':': '0cc0cc0', '-': '000e000',
+  '—': '000v000', '+': '044v440', '×': '0ha4ah0', '/': '01248g0', '%': 'op248j3', '(': '2488842',
+  ')': '8422248', "'": '4480000', '"': 'aaa0000', '→': '042v240', '·': '0004000', '=': '00v0v00',
+};
+const SAME = { 'А': 'A', 'В': 'B', 'Е': 'E', 'К': 'K', 'М': 'M', 'Н': 'H', 'О': 'O', 'Р': 'P', 'С': 'C', 'Т': 'T', 'Х': 'X' };
+for (const [cyr, lat] of Object.entries(SAME)) RAW[cyr] = RAW[lat];
+
+const GLYPHS = {};
+for (const [ch, code] of Object.entries(RAW)) {
+  const rows = [...code].map((c) => parseInt(c, 32));
+  const all = rows.reduce((a, b) => a | b, 0);
+  let left = 0, right = 4;
+  while (!(all & (16 >> left))) left++;
+  while (!(all & (16 >> right))) right--;
+  const px = [];
+  rows.forEach((r, y) => { for (let x = left; x <= right; x++) if (r & (16 >> x)) px.push([x - left, y]); });
+  GLYPHS[ch] = { w: right - left + 1, px };
+}
+const SPACE = 3;
+
+const hasGlyph = (ch) => ch === ' ' || ch in GLYPHS;
+
+function textWidth(str, scale = 1) {
+  let w = 0;
+  for (const ch of String(str).toUpperCase()) w += (ch === ' ' ? SPACE : (GLYPHS[ch]?.w ?? 5)) + 1;
+  return Math.max(0, w - 1) * scale;
+}
+
+function wrapText(str, width) {
+  const lines = [];
+  let line = '';
+  for (const word of String(str).split(' ')) {
+    const next = line ? line + ' ' + word : word;
+    if (line && textWidth(next) > width) { lines.push(line); line = word; } else line = next;
+  }
+  if (line) lines.push(line);
+  return lines;
+}
+
+const cache = new Map();
+function glyphImage(ch, color) {
+  const key = color + ch;
+  let img = cache.get(key);
+  if (!img) {
+    const g = GLYPHS[ch] ?? GLYPHS['?'];
+    img = document.createElement('canvas');
+    img.width = g.w; img.height = 7;
+    const c = img.getContext('2d');
+    c.fillStyle = color;
+    for (const [x, y] of g.px) c.fillRect(x, y, 1, 1);
+    cache.set(key, img);
+  }
+  return img;
+}
+
+function drawText(ctx, str, x, y, color, { scale = 1, align = 'left', shadow } = {}) {
+  str = String(str).toUpperCase();
+  if (align !== 'left') {
+    const w = textWidth(str, scale);
+    x -= align === 'center' ? Math.floor(w / 2) : w;
+  }
+  x = Math.round(x); y = Math.round(y);
+  if (shadow) drawText(ctx, str, x, y + scale, shadow, { scale });
+  for (const ch of str) {
+    if (ch === ' ') { x += (SPACE + 1) * scale; continue; }
+    const img = glyphImage(ch, color);
+    ctx.drawImage(img, x, y, img.width * scale, 7 * scale);
+    x += (img.width + 1) * scale;
+  }
+}
+
+return { hasGlyph, textWidth, wrapText, drawText };
+})();
+const $planets = (() => {
+// Планеты рисуются кодом: текстура натягивается на шар, вращается и
+// раскрашивается ступенчатым светом, чтобы получился пиксель-арт.
+const TAU = Math.PI * 2;
+const rgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+
+function hash(x, y, s) {
+  let h = Math.imul(x, 374761393) ^ Math.imul(y, 668265263) ^ Math.imul(s, 1274126177);
+  h = Math.imul(h ^ (h >>> 13), 1103515245);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+}
+// Плавный шум, бесшовный по долготе
+function noise(u, v, cells, s) {
+  const x = u * cells, y = (v + 1) * cells * 0.35, x0 = Math.floor(x), y0 = Math.floor(y);
+  const f = (t) => t * t * (3 - 2 * t), a = f(x - x0), b = f(y - y0);
+  const at = (i, j) => hash(((x0 + i) % cells + cells) % cells, y0 + j, s);
+  return (at(0, 0) * (1 - a) + at(1, 0) * a) * (1 - b) + (at(0, 1) * (1 - a) + at(1, 1) * a) * b;
+}
+const fbm = (u, v, c, s) => noise(u, v, c, s) * 0.65 + noise(u, v, c * 2, s + 9) * 0.35;
+const band = (v, list) => list[Math.min(list.length - 1, Math.max(0, Math.floor(((v + 1) / 2) * list.length)))];
+
+const SURFACE = [
+  (u, v) => (fbm(u, v, 5, 1) > 0.55 ? '#a08673' : fbm(u, v, 5, 1) > 0.4 ? '#7d675a' : '#574740'),
+  (u, v) => (fbm(u, v, 6, 2) > 0.6 ? '#9296a8' : fbm(u, v, 6, 2) > 0.38 ? '#d3d6e2' : '#b3b7c8'),
+  (u, v) => (fbm(u, v, 7, 3) > 0.58 ? '#8a6a5c' : fbm(u, v, 7, 3) > 0.4 ? '#c49a7c' : '#a87f68'),
+  (u, v) => (v < -0.82 ? '#ffe9dc' : fbm(u, v, 6, 4) > 0.56 ? '#a83a26' : fbm(u, v, 6, 4) > 0.36 ? '#e0603a' : '#f08a52'),
+  (u, v) => band(v + (noise(u, v, 5, 5) - 0.5) * 0.5, ['#fff0b8', '#f0c766', '#ffe092', '#dba548', '#ffe092', '#f0c766', '#fff0b8']),
+  (u, v) => {
+    if (Math.abs(v) > 0.86 || fbm(u + 0.13, v, 6, 66) > 0.66) return '#ffffff';
+    const land = fbm(u, v, 5, 6);
+    return land > 0.6 ? '#2f8f4a' : land > 0.52 ? '#5cc05e' : land > 0.46 ? '#3f9be8' : '#2468c8';
+  },
+  (u, v) => (fbm(u, v * 2.2, 5, 7) > 0.7 ? '#dfeaff' : band(v + (noise(u, v, 4, 7) - 0.5) * 0.2, ['#2b3fae', '#3c5be0', '#4a74f5', '#3c5be0', '#3350cc', '#4a74f5', '#2b3fae'])),
+  (u, v) => band(v + (noise(u, v, 3, 8) - 0.5) * 0.12, ['#8fe3e0', '#a6f0ea', '#bdf7f0', '#a6f0ea', '#8fe3e0', '#7ad3d6']),
+  (u, v) => band(v + (noise(u, v, 3, 9) - 0.5) * 0.08, ['#c79a5a', '#e8c88a', '#f6dfaa', '#d9b06c', '#f6dfaa', '#e8c88a', '#c79a5a', '#b3844a']),
+  (u, v) => {
+    const du = (u - 0.3) * 3.2, dv = (v - 0.35) * 2.6;
+    if (du * du + dv * dv < 0.09) return du * du + dv * dv < 0.03 ? '#ff8a5c' : '#c8452e';
+    return band(v + (noise(u, v, 7, 10) - 0.5) * 0.16, ['#a8744c', '#e6bd8c', '#fbe6c4', '#b5704a', '#f3d3a4', '#c98457', '#fbe6c4', '#dca873', '#a8744c']);
+  },
+  (u, v) => { const n = fbm(u, v, 7, 11); return n > 0.62 ? '#ff8a1e' : n > 0.48 ? '#ffb52e' : n > 0.34 ? '#ffd84a' : '#fff3a0'; },
+  // Красный гигант и нейтронная звезда
+  (u, v) => { const n = fbm(u, v, 5, 12); return n > 0.6 ? '#8f1f1c' : n > 0.47 ? '#c8352a' : n > 0.34 ? '#ee5b36' : '#ff9a58'; },
+  (u, v) => { const n = noise(u, v, 8, 13); return Math.abs(v + Math.sin(u * TAU) * 0.35) < 0.13 ? '#ffffff' : n > 0.6 ? '#5fb4ff' : n > 0.35 ? '#a5dcff' : '#e4f7ff'; },
+];
+const BLACK_HOLE = 13, GALAXY = 14;
+const FOE_GALAXY = 18;     // приглушённая галактика для опасных тел, чтобы не рябило
+// Чёрная дыра: тьма в середине и раскалённый вращающийся диск вокруг
+function holeColor(px, py, r, turn) {
+  const q = Math.hypot(px, py) / r, a = Math.atan2(py, px);
+  if (q < 0.5) return '#020208';
+  if (q < 0.6) return '#fff6d8';
+  const n = Math.sin(a * 3 + q * 9 - turn * 3) + Math.sin(a * 2 - turn * 2) * 0.6 - (q - 0.6) * 2.2;
+  return n > 0.7 ? '#ffd76a' : n > -0.1 ? '#ff9a3c' : n > -0.9 ? '#d9502e' : '#7a2440';
+}
+// Галактика: светлое ядро и два рукава. Оттенок меняется с каждой следующей
+const ARMS = [['#1d1446', '#4b36a8', '#8f7bff', '#d9ccff'], ['#0d2a40', '#1f6f8f', '#4fd0d8', '#c8fff4'], ['#3a1236', '#93307f', '#f06ac0', '#ffd0ee'], ['#33250c', '#8a6420', '#eebb4a', '#fff0bd']];
+function galaxyColor(px, py, r, turn, tone) {
+  const q = Math.hypot(px, py) / r, a = Math.atan2(py, px);
+  if (tone === FOE_GALAXY - GALAXY) return q < 0.16 ? '#b9a6b8' : Math.cos(a * 2 - Math.log(q + 0.08) * 5 - turn * 2) > 0.45 ? '#54435f' : '#2a2136';
+  if (q < 0.2) return '#fffbe6';
+  if (q < 0.3) return '#ffe39a';
+  const n = Math.cos(a * 2 - Math.log(q + 0.08) * 5 - turn * 2) + hash(Math.round(px), Math.round(py), 14) * 0.7 - 0.35 - Math.max(0, q - 0.75);
+  return ARMS[tone][n > 0.75 ? 3 : n > 0.25 ? 2 : n > -0.35 ? 1 : 0];
+}
+const MAIN_COLOR = ['#a08673', '#d3d6e2', '#c49a7c', '#f0703f', '#f7cf72', '#4aa8f0', '#4a74f5', '#a6f0ea', '#f0cf8c', '#e6a878', '#ffc83a'];
+
+const LIGHT = [-0.48, -0.56, 0.68];
+const BAYER = [[0, 2], [3, 1]];
+const FRAMES = 32;
+const cache = new Map();
+
+function planet(lv, r, frame = 0) {
+  frame = ((Math.floor(frame) % FRAMES) + FRAMES) % FRAMES;
+  const key = lv * 100000 + r * 100 + frame;
+  let img = cache.get(key);
+  if (img) return img;
+  const ring = lv === 8, half = ring ? Math.ceil(r * 1.55) : r + 1, size = half * 2;
+  img = document.createElement('canvas');
+  img.width = img.height = size;
+  const c = img.getContext('2d'), data = c.createImageData(size, size);
+  const put = (x, y, [R, G, B], k) => {
+    const i = (y * size + x) * 4;
+    data.data[i] = Math.min(255, R * k); data.data[i + 1] = Math.min(255, G * k); data.data[i + 2] = Math.min(255, B * k); data.data[i + 3] = 255;
+  };
+  const spin = frame / FRAMES;
+  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+    const px = x + 0.5 - half, py = y + 0.5 - half, d = Math.sqrt(px * px + py * py);
+    // Метеорит - неровный камень
+    const edge = lv === 0 ? r * (0.86 + 0.18 * Math.sin(Math.atan2(py, px) * 3 + spin * TAU)) : r;
+    const inDisc = d <= edge;
+    if (ring) {
+      // Кольцо Сатурна: спереди закрывает планету, сзади прячется за ней
+      const ry = (py - px * 0.18) / 0.3, rd = Math.sqrt(px * px + ry * ry) / r;
+      if (rd > 1.18 && rd < 1.55 && (!inDisc || ry > 0)) { put(x, y, rgb(rd > 1.36 && rd < 1.41 ? '#7a5c38' : rd < 1.36 ? '#f0d9a6' : '#cba56c'), 1); continue; }
+    }
+    if (!inDisc) continue;
+    const nx = px / r, ny = py / r, nz = Math.sqrt(Math.max(0, 1 - nx * nx - ny * ny));
+    let u = Math.atan2(nx, nz) / TAU + spin; u -= Math.floor(u);
+    const turn = spin * TAU;
+    const color = rgb(lv === BLACK_HOLE ? holeColor(px, py, r, turn) : lv >= GALAXY ? galaxyColor(px, py, r, turn, lv - GALAXY) : SURFACE[lv](u, ny));
+    let k = 1;
+    if (lv < 10) {
+      const light = nx * LIGHT[0] + ny * LIGHT[1] + nz * LIGHT[2] + (BAYER[y % 2][x % 2] - 1.5) * 0.045;
+      k = light > 0.86 ? 1.18 : light > 0.45 ? 1 : light > 0.12 ? 0.76 : light > -0.2 ? 0.52 : 0.36;
+    } else if (nz < 0.45 && lv < BLACK_HOLE) k = 0.94;
+    put(x, y, color, k);
+  }
+  c.putImageData(data, 0, 0);
+  cache.set(key, img);
+  return img;
+}
+
+const shadows = new Map();
+function silhouette(r, color) {
+  const key = r + color;
+  let img = shadows.get(key);
+  if (!img) {
+    img = document.createElement('canvas');
+    img.width = img.height = r * 2 + 2;
+    const c = img.getContext('2d');
+    c.fillStyle = color;
+    for (let y = 0; y < img.height; y++) for (let x = 0; x < img.width; x++) if (Math.hypot(x + 0.5 - r - 1, y + 0.5 - r - 1) <= r) c.fillRect(x, y, 1, 1);
+    shadows.set(key, img);
+  }
+  return img;
+}
+
+return { FOE_GALAXY, MAIN_COLOR, FRAMES, planet, silhouette };
+})();
+const $rocks = (() => {
+// Неровные вращающиеся камни. Форма и пятна зависят от номера варианта.
+const TAU = Math.PI * 2;
+const ROCK_FRAMES = 24;
+const TONES = [
+  ['#3f3a44', '#69626f', '#938b98', '#c2bac4'],
+  ['#40302a', '#6e5245', '#9c7862', '#caa588'],
+  ['#4a2a28', '#7e453c', '#b0674f', '#dd9672'],
+  ['#2c3550', '#4b587c', '#7584aa', '#a9b7d6'],
+  ['#4b4128', '#7d6c42', '#ad9861', '#dcc98f'],
+];
+const ROCK_COLOR = TONES.map((t) => t[2]);
+const cache = new Map();
+
+function rock(r, variant, rot, flat = null) {
+  const frame = ((Math.floor((rot / TAU) * ROCK_FRAMES) % ROCK_FRAMES) + ROCK_FRAMES) % ROCK_FRAMES;
+  const key = `${r},${variant},${frame},${flat}`;
+  let img = cache.get(key);
+  if (img) return img;
+  const half = r + 1, size = half * 2, turn = (frame / ROCK_FRAMES) * TAU, v = variant;
+  img = document.createElement('canvas');
+  img.width = img.height = size;
+  const c = img.getContext('2d');
+  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+    const px = x + 0.5 - half, py = y + 0.5 - half, d = Math.hypot(px, py);
+    const a = Math.atan2(py, px) - turn;
+    const edge = r * (0.86 + 0.07 * Math.sin(a * 2 + v) + 0.05 * Math.sin(a * 3 + v * 2.1) + 0.04 * Math.sin(a * 5 + v * 4));
+    if (d > edge) continue;
+    if (flat) { c.fillStyle = flat; c.fillRect(x, y, 1, 1); continue; }
+    // Свет всегда слева сверху, а грани и кратеры вращаются вместе с камнем
+    const lx = Math.cos(turn) * px + Math.sin(turn) * py, ly = -Math.sin(turn) * px + Math.cos(turn) * py;
+    let light = 0.62 - (px * 0.42 + py * 0.5) / r + 0.16 * Math.sin((lx / r) * 5 + v * 3) * Math.cos((ly / r) * 4 + v);
+    if (r >= 5) for (let i = 0; i < 3; i++) {
+      const ca = v * 1.7 + i * 2.3, cd = r * (0.3 + 0.13 * i), q = Math.hypot(lx - Math.cos(ca) * cd, ly - Math.sin(ca) * cd) / (r * (0.26 - i * 0.04));
+      if (q < 1) light -= 0.34; else if (q < 1.35) light += 0.12;
+    }
+    c.fillStyle = TONES[v % TONES.length][light > 0.95 ? 3 : light > 0.55 ? 2 : light > 0.2 ? 1 : 0];
+    c.fillRect(x, y, 1, 1);
+  }
+  cache.set(key, img);
+  return img;
+}
+
+return { ROCK_FRAMES, ROCK_COLOR, rock };
+})();
+const $audio = (() => {
+// Короткие синтезированные звуки. Контекст создаётся после первого касания.
+let ac = null, muted = false;
+const setMuted = (v) => { muted = v; };
+function unlockAudio() {
+  try {
+    ac ??= new (window.AudioContext || window.webkitAudioContext)();
+    if (ac.state === 'suspended') ac.resume();
+  } catch { ac = null; }
+}
+function tone(freq, dur, { type = 'triangle', vol = 0.1, to = freq, delay = 0 } = {}) {
+  if (!ac || muted || !Number.isFinite(freq + to)) return;
+  const t = ac.currentTime + delay, osc = ac.createOscillator(), gain = ac.createGain();
+  osc.type = type;
+  osc.frequency.setValueAtTime(freq, t);
+  osc.frequency.exponentialRampToValueAtTime(Math.max(20, to), t + dur);
+  gain.gain.setValueAtTime(vol, t);
+  gain.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  osc.connect(gain).connect(ac.destination);
+  osc.start(t); osc.stop(t + dur);
+}
+const SCALE = [0, 2, 4, 7, 9];
+const note = (n) => 220 * 2 ** (Math.floor(n / 5) + SCALE[((n % 5) + 5) % 5] / 12);
+
+const sfx = {
+  tap: () => tone(520, 0.05, { vol: 0.05 }),
+  // Чем ближе следующий этап, тем выше звук
+  eat: (k) => { tone(note(Math.round(k * 12)), 0.1, { vol: 0.11 }); tone(110, 0.05, { to: 60, vol: 0.08 }); },
+  crash: () => { tone(180, 0.35, { to: 35, type: 'sawtooth', vol: 0.13 }); tone(900, 0.18, { to: 120, type: 'square', vol: 0.04 }); },
+  dash: () => tone(240, 0.22, { to: 900, type: 'sawtooth', vol: 0.04 }),
+  buy: () => [2, 5, 9].forEach((n, i) => tone(note(n + 3), 0.18, { delay: i * 0.06, vol: 0.09 })),
+  clash: (dead) => { tone(dead ? 130 : 200, dead ? 0.3 : 0.12, { to: 45, type: 'sawtooth', vol: dead ? 0.05 : 0.025 }); },
+  heal: () => { tone(note(6), 0.12); tone(note(9), 0.2, { delay: 0.08 }); },
+  grow: () => { tone(70, 0.7, { to: 420, type: 'sawtooth', vol: 0.05 }); [0, 2, 4, 5, 7].forEach((n, i) => tone(note(n + 5), 0.24, { delay: 0.12 + i * 0.07, vol: 0.09 })); },
+  dead: () => { tone(140, 0.9, { to: 24, type: 'sawtooth', vol: 0.15 }); [6, 4, 2, 0].forEach((n, i) => tone(note(n), 0.3, { delay: 0.25 + i * 0.15, vol: 0.08 })); },
+  sun: () => [0, 2, 4, 5, 7, 9, 10].forEach((n, i) => tone(note(n + 5), 0.35, { delay: 0.4 + i * 0.11, vol: 0.1 })),
+};
+
+return { setMuted, unlockAudio, sfx };
+})();
+const $main = (() => {
+const { STAGES, SUN, UPGRADES, needOf, STEP, canDash, dashPart, healNeed, createGame, step, isDanger, bulk, zoomOf } = $engine;
+const { TEXT } = $i18n;
+const { drawText, textWidth } = $font;
+const { planet, silhouette, FRAMES, FOE_GALAXY } = $planets;
+const { rock, ROCK_COLOR } = $rocks;
+const { sfx, setMuted, unlockAudio } = $audio;
+
+const MIN_W = 216, MIN_H = 350, TAU = Math.PI * 2;
+const C = {
+  bg: '#070816', panel: '#14183a', panel2: '#1e2450', line: '#323c78', dim: '#7682c4', text: '#e2e8ff',
+  gold: '#ffd24a', red: '#ff4d6a', green: '#6dff9c', cyan: '#7fe3ff', black: '#03040b', go: '#1f7a56',
+};
+// Какой планетой рисуется каждый этап (null - камень)
+const LOOK = [null, null, 1, 3, 5, 6, 9, 10, 11, 12, 13, 14];
+const lookOf = (tier) => (tier < STAGES ? LOOK[tier] : 14 + ((tier - STAGES + 1) % 4));
+const TINT = ['#938b98', '#9c7862', '#d3d6e2', '#f0703f', '#4aa8f0', '#4a74f5', '#e6a878', '#ffc83a', '#ff6a45', '#a5dcff', '#ff9a3c', '#a896ff'];
+const tintOf = (tier) => (tier < STAGES ? TINT[tier] : ['#a896ff', '#4fd0d8', '#f06ac0', '#eebb4a'][(tier - STAGES + 1) % 4]);
+// После галактики идут Галактика 2, 3 и так далее
+const nameOf = (tier) => (tier < STAGES ? T.names[tier] : `${T.names[STAGES - 1]} ${tier - STAGES + 2}`);
+// Еда растёт вместе с игроком: сначала камни, потом планеты, потом звёзды.
+// Звёзды все одинаковые: золотое можно есть, тёмное с красной каймой опасно
+const foodLook = (stage, variant) => (stage < SUN ? null : stage < 10 ? [1, 3, 4, 6, 7] : [10, 10, 10, 10, 10])?.[variant] ?? null;
+
+// ---------- сохранения ----------
+
+const store = {
+  get(key, fallback) { try { return JSON.parse(localStorage.getItem('kom.' + key)) ?? fallback; } catch { return fallback; } },
+  set(key, value) { try { localStorage.setItem('kom.' + key, JSON.stringify(value)); } catch { /* приватный режим */ } },
+};
+const meta = Object.assign({
+  lang: (navigator.language || 'en').toLowerCase().startsWith('ru') ? 'ru' : 'en', mute: false, best: 0, far: 0, dust: 0, up: {}, seenDash: false, seenRed: false, seenNew: false,
+}, store.get('meta', {}));
+const saveMeta = () => store.set('meta', meta);
+setMuted(meta.mute);
+let T = TEXT[meta.lang];
+const t = (key, ...args) => T[key].replace(/\{(\d)\}/g, (_, i) => args[i]);
+const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+// ---------- экран ----------
+
+const canvas = document.getElementById('game'), ctx = canvas.getContext('2d');
+let S = 2, VW = MIN_W, VH = MIN_H, CX = 108, DPR = 1, stars = [];
+function resize() {
+  DPR = window.devicePixelRatio || 1;
+  const pw = Math.round(innerWidth * DPR), ph = Math.round(innerHeight * DPR);
+  canvas.width = pw; canvas.height = ph;
+  canvas.style.width = innerWidth + 'px'; canvas.style.height = innerHeight + 'px';
+  const fit = Math.min(pw / MIN_W, ph / MIN_H);
+  S = fit >= 2 ? Math.floor(fit) : Math.max(0.5, fit);
+  VW = Math.ceil(pw / S); VH = Math.ceil(ph / S); CX = Math.floor(VW / 2);
+  let seed = 31;
+  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  stars = Array.from({ length: Math.round((VW * VH) / 520) }, () => ({ x: rnd(), y: rnd(), k: rnd() }));
+  if (game) game.view = { w: VW, h: VH };
+}
+
+// ---------- состояние ----------
+
+let game = null, screen = 'menu', paused = false, zoom = 1, cam = { x: 0, y: 0 }, drift = { x: 0, y: 0 }, acc = 0, now = 0;
+let hot = [], press = null, stick = null, floats = [], sparks = [], ghosts = [], rings = [], shake = 0, freeze = 0, flash = 0;
+let banner = null, toast = null, endAt = 0, record = false, shown = 0, moved = 0, mouse = null, touchMode = matchMedia('(pointer: coarse)').matches, popScale = 0, wantDash = false, banked = 0;
+const pointer = { x: -99, y: -99 }, keys = new Set();
+addEventListener('resize', resize);
+resize();
+
+const clearFx = () => { floats = []; sparks = []; ghosts = []; rings = []; shake = 0; freeze = 0; flash = 0; banner = null; stick = null; };
+function start() {
+  game = createGame({ seed: Date.now().toString(36) + Math.random().toString(36).slice(2, 8), view: { w: VW, h: VH }, up: meta.up });
+  clearFx();
+  zoom = zoomOf(game.stage); wantDash = false; banked = 0; cam = { x: 0, y: 0 }; acc = 0; shown = 0; moved = 0; paused = false; endAt = 0; record = false; mouse = null;
+  screen = 'play';
+  if (game.up.dash && !meta.seenDash) { meta.seenDash = true; saveMeta(); banner = { text: touchMode ? T.hintDashTouch : T.hintDashMouse, color: C.cyan, until: now + 4000 }; }
+}
+function toMenu() { keepRecord(); screen = 'menu'; paused = false; clearFx(); }
+
+// ---------- примитивы ----------
+
+const rect = (x, y, w, h, color) => { ctx.fillStyle = color; ctx.fillRect(Math.round(x), Math.round(y), Math.round(w), Math.round(h)); };
+const text = (s, x, y, color = C.text, opt) => drawText(ctx, s, x, y, color, opt);
+const inside = (p, r) => p.x >= r.x && p.y >= r.y && p.x < r.x + r.w && p.y < r.y + r.h;
+function frame(x, y, w, h, fill, border) { rect(x + 1, y, w - 2, h, border); rect(x, y + 1, w, h - 2, border); rect(x + 1, y + 1, w - 2, h - 2, fill); }
+function lighten(hex, k) { return `rgb(${[1, 3, 5].map((i) => Math.min(255, Math.round(parseInt(hex.slice(i, i + 2), 16) * k + 14)))})`; }
+function button(x, y, w, h, label, fn, { color = C.panel2, ink = C.text, primary = false, scale = 1 } = {}) {
+  const r = { x, y, w, h, fn, primary };
+  hot.push(r);
+  const down = press && press.x === x && press.y === y && inside(pointer, r), hover = inside(pointer, r), dy = down ? 1 : 0;
+  rect(x + 1, y + 2, w - 2, h - 1, C.black);
+  frame(x, y + dy, w, h - 1, hover ? lighten(color, 1.15) : color, lighten(color, 1.6));
+  if (label) text(label, x + w / 2, y + dy + Math.floor((h - 7 * scale) / 2), ink, { align: 'center', scale });
+}
+function sprite(img, x, y, k = 1) {
+  const w = Math.max(1, Math.round(img.width * k));
+  ctx.drawImage(img, Math.round(x - w / 2), Math.round(y - w / 2), w, w);
+}
+function dots(cx, cy, r, n, color, phase = 0, size = 1) {
+  ctx.fillStyle = color;
+  for (let i = 0; i < n; i++) { const a = (i / n) * TAU + phase; ctx.fillRect(Math.round(cx + Math.cos(a) * r - size / 2), Math.round(cy + Math.sin(a) * r - size / 2), size, size); }
+}
+// Тело любого этапа. r - целый радиус спрайта, k - дополнительный масштаб
+function drawBody(tier, x, y, r, { k = 1, rot = 0, variant = 0, rim = null, foe = false } = {}) {
+  r = Math.max(2, Math.round(r));
+  const lv = foe && tier >= STAGES - 1 ? FOE_GALAXY : lookOf(tier);
+  if (lv === null || lv === undefined) {
+    const v = tier === 1 ? 1 : variant;
+    if (rim) sprite(rock(r + 2, v, rot, rim), x, y, k);
+    sprite(rock(r, v, rot), x, y, k);
+  } else {
+    if (rim) sprite(silhouette(r + 2, rim), x, y, k);
+    sprite(planet(lv, r, ((rot / TAU) * FRAMES)), x, y, k);
+  }
+}
+
+function drawFood(stage, variant, x, y, r, k, rot) {
+  const lv = foodLook(stage, variant);
+  sprite(lv === null ? rock(r, variant, rot) : planet(lv, r, (rot / TAU) * FRAMES), x, y, k);
+}
+
+// ---------- события ----------
+
+function burst(x, y, colors, n, speed, life = 0.6) {
+  if (reduced) n = Math.min(n, 6);
+  for (let i = 0; i < n; i++) {
+    const a = Math.random() * TAU, v = speed * (0.25 + Math.random());
+    sparks.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, life: life * (0.5 + Math.random()), size: 1 + Math.floor(Math.random() * 3), color: colors[i % colors.length] });
+  }
+}
+const toScreen = (x, y) => [CX + (x - cam.x) * zoom, VH / 2 + (y - cam.y) * zoom];
+
+function react(events) {
+  for (const e of events) {
+    const [x, y] = toScreen(e.x ?? game.x, e.y ?? game.y);
+    if (e.type === 'eat') {
+      sfx.eat(e.k); popScale = 1;
+      // Камень втягивается под поверхность и исчезает
+      ghosts.push({ mode: 'in', stage: game.stage, dx: e.x - game.x, dy: e.y - game.y, r: e.thing.r, s: e.thing, life: 1 });
+      if (e.value > 1) floats.push({ text: '+' + e.value, x, y: y - 6, life: 1, color: C.gold, scale: 1 });
+    } else if (e.type === 'dash') {
+      sfx.dash(); burst(x, y, [C.cyan, '#ffffff'], 18, 70, 0.45);
+    } else if (e.type === 'saved') {
+      sfx.heal(); banner = { text: T.saved, color: C.green, until: now + 2600 };
+      rings.push({ r: 8, to: 70, life: 1.3, color: C.green });
+    } else if (e.type === 'clash') {
+      if (x < -20 || y < -20 || x > VW + 20 || y > VH + 20) continue;
+      sfx.clash(e.dead);
+      burst(x, y, [tintOf(e.tier), '#ffffff', C.gold], e.dead ? 30 : 8, e.dead ? 100 : 60, e.dead ? 0.8 : 0.4);
+    } else if (e.type === 'heal') {
+      sfx.heal(); banner = { text: T.healed, color: C.green, until: now + 1300 };
+      rings.push({ r: 8, to: 40, life: 1, color: C.green });
+    } else if (e.type === 'crash') {
+      sfx.crash(); shake = reduced ? 0 : 9; freeze = 130; flash = 0.5;
+      burst(x, y, ['#ffffff', C.red, C.gold], 26, 120);
+      if (e.lost) floats.push({ text: '-' + e.lost, x, y: y - 10, life: 1.6, color: C.red, scale: 2 });
+    } else if (e.type === 'grow') {
+      sfx.grow(); if (!reduced) shake = 5; flash = 0.35;
+      rings.push({ r: 10, to: Math.max(VW, VH) * 0.6, life: 1.5, color: tintOf(e.stage) });
+      for (const d of e.dust) ghosts.push({ mode: 'fade', stage: e.from, x: d.x, y: d.y, r: d.r, s: d, life: 1 });
+      const extra = T.traits[e.stage - SUN];
+      banner = { text: t('grown', nameOf(e.stage)), color: C.green, until: now + 2200, big: true, next: extra && { text: extra, color: C.gold } };
+    } else if (e.type === 'dead') {
+      sfx.dead(); shake = reduced ? 0 : 14; freeze = 220; flash = 0.8;
+      burst(x, y, [tintOf(game.stage), '#ffffff', C.red, C.gold], 90, 150, 1.1);
+      for (const s of e.stones) { burst(x, y, [ROCK_COLOR[s.variant]], 3, 110, 1); }
+      finish(1500);
+    } else if (e.type === 'sun') { sfx.sun(); burst(x, y, [C.gold, '#ffffff', '#ff8a1e'], 140, 200, 1.5); }
+  }
+}
+// Рекорд засчитывается и тогда, когда партию бросили или закрыли страницу
+function keepRecord() {
+  if (!game) return;
+  if (game.score > meta.best) { record ||= meta.best > 0; meta.best = game.score; }
+  meta.far = Math.max(meta.far, game.stage);
+  meta.dust += game.dust - banked; banked = game.dust; // только то, что ещё не зачислено
+  saveMeta();
+}
+function finish(delay) { endAt = now + delay; keepRecord(); }
+
+// ---------- управление ----------
+
+function steering() {
+  let x = (keys.has('ArrowRight') || keys.has('KeyD') ? 1 : 0) - (keys.has('ArrowLeft') || keys.has('KeyA') ? 1 : 0);
+  let y = (keys.has('ArrowDown') || keys.has('KeyS') ? 1 : 0) - (keys.has('ArrowUp') || keys.has('KeyW') ? 1 : 0);
+  if (x || y) { const l = Math.hypot(x, y); return [x / l, y / l]; }
+  if (stick) { x = pointer.x - stick.x; y = pointer.y - stick.y; const l = Math.hypot(x, y); return l < 4 ? [0, 0] : [x / Math.max(l, 26), y / Math.max(l, 26)]; }
+  if (mouse) {
+    const [px, py] = toScreen(game.x, game.y);
+    x = pointer.x - px; y = pointer.y - py;
+    const l = Math.hypot(x, y);
+    return l < 8 ? [0, 0] : [x / Math.max(l, 55), y / Math.max(l, 55)];
+  }
+  return [0, 0];
+}
+
+function update(dt) {
+  if (freeze > 0) { freeze -= dt; return; }
+  const [ix, iy] = steering();
+  acc += dt / 1000;
+  while (acc >= STEP) {
+    acc -= STEP;
+    if (game.over) continue;
+    const events = step(game, ix, iy, wantDash);
+    wantDash = false;
+    moved += Math.hypot(ix, iy) * STEP;
+    if (events.length) react(events);
+  }
+  const goal = zoomOf(game.stage);
+  zoom = Math.exp(Math.log(zoom) + (Math.log(goal) - Math.log(zoom)) * Math.min(1, dt / 330));
+  // Камера чуть смотрит вперёд по ходу полёта
+  const tx = game.vx * 0.3, ty = game.vy * 0.3, k = Math.min(1, dt / 420);
+  drift.x += (tx - drift.x) * k; drift.y += (ty - drift.y) * k;
+  cam.x = game.x + drift.x; cam.y = game.y + drift.y;
+  if (endAt && now > endAt) { screen = 'end'; endAt = 0; stick = null; }
+}
+
+// ---------- мир ----------
+
+function drawWorld(dt) {
+  const target = zoomOf(game.stage), k = zoom / target, ahead = paused || freeze > 0 || game.over ? 0 : acc, half = Math.max(VW, VH);
+  const pulse = reduced ? 0 : Math.sin(now / 170);
+  const size = (r) => Math.max(2, Math.round(r * target));
+  let red = false, nearRed = false;
+
+  // Камни рисуются первыми, чтобы пролетать под планетами
+  const order = [...game.things.filter((e) => e.kind === 'rock'), ...game.things.filter((e) => e.kind !== 'rock')];
+  for (const e of order) {
+    const danger = isDanger(game, e), [x, y] = toScreen(e.x + e.vx * ahead, e.y + e.vy * ahead), r = e.r * zoom;
+    if (Math.abs(x - CX) > half || x < -r - 4 || y < -r - 4 || x > VW + r + 4 || y > VH + r + 4) {
+      if (danger) edgeMark(x, y, r, e);
+      continue;
+    }
+    const grow = Math.min(1, (game.time - e.born) / 0.4 + 0.05, e.life ? e.life + 0.1 : 1) * k;
+    if (danger) {
+      red = true;
+      if (Math.hypot(x - CX, y - VH / 2) < 100) nearRed = true;
+      drawBody(e.tier, x, y, size(e.r), { k, rot: e.rot, variant: e.variant, foe: true, rim: pulse > 0 ? '#ff4d6a' : '#a82745' });
+      if (e.cracked) drawCrack(x, y, size(e.r) * k, e.rot, ...(e.tier >= 10 ? ['#ff4d6a', '#ffffff'] : ['#1a0d16', '#3a1a28']));
+    } else if (e.kind === 'body') {
+      drawBody(e.tier, x, y, size(e.r), { k: grow, rot: e.rot, variant: e.variant });
+      if (e.cracked) drawCrack(x, y, size(e.r) * k, e.rot, '#1a0d16', '#3a1a28');
+      dots(x, y, r + 3 + pulse, 14, C.green, now / 900);
+    } else if (!(e.lock > 0 && Math.floor(now / 60) % 2)) drawFood(game.stage, e.variant, x, y, size(e.r), grow, e.rot);
+  }
+  if (nearRed && !meta.seenRed && !banner) { meta.seenRed = true; banner = { text: T.hintRed, color: C.red, until: now + 3600 }; saveMeta(); }
+
+  ghosts = ghosts.filter((gh) => (gh.life -= dt / (gh.mode === 'in' ? 260 : 420)) > 0);
+  for (const gh of ghosts) {
+    let x, y;
+    if (gh.mode === 'in') { [x, y] = toScreen(game.x + gh.dx * gh.life, game.y + gh.dy * gh.life); } else [x, y] = toScreen(gh.x, gh.y);
+    const gk = k * (gh.mode === 'in' ? 0.45 + gh.life * 0.55 : gh.life);
+    if (gh.s.kind === 'body') drawBody(gh.s.tier, x, y, size(gh.r), { k: gk, rot: gh.s.rot, variant: gh.s.variant });
+    else drawFood(gh.stage, gh.s.variant, x, y, size(gh.r), gk, gh.s.rot);
+  }
+  if (!game.over) drawPlayer(ahead, k, size);
+}
+
+function edgeMark(x, y, r, e) {
+  // Красная метка у края предупреждает о теле, которое вот-вот влетит в экран
+  const gap = Math.max(-x - r, x - VW - r, -y - r, y - VH - r);
+  if (gap > 55 || (game.x - e.x) * e.vx + (game.y - e.y) * e.vy < 0) return;
+  const mx = Math.max(3, Math.min(VW - 6, x)), my = Math.max(3, Math.min(VH - 6, y)), side = x < 0 || x > VW, len = Math.round(6 + (1 - gap / 55) * 10);
+  ctx.globalAlpha = 0.85;
+  if (side) rect(x < 0 ? 0 : VW - 3, my - len / 2, 3, len, C.red); else rect(mx - len / 2, y < 0 ? 0 : VH - 3, len, 3, C.red);
+  ctx.globalAlpha = 1;
+}
+
+function drawCrack(x, y, r, rot, one, two) {
+  const pts = [[-0.9, -0.3], [-0.45, 0.05], [-0.15, -0.35], [0.2, 0.15], [0.5, -0.1], [0.9, 0.35]], c = Math.cos(rot), s = Math.sin(rot);
+  for (let i = 0; i < pts.length - 1; i++) for (let q = 0; q <= 1; q += 0.1) {
+    const cx = (pts[i][0] + (pts[i + 1][0] - pts[i][0]) * q) * r, cy = (pts[i][1] + (pts[i + 1][1] - pts[i][1]) * q) * r;
+    rect(x + cx * c - cy * s, y + cx * s + cy * c, 2, 2, i % 2 ? one : two);
+  }
+}
+
+function drawPlayer(ahead, k, size) {
+  const [x, y] = toScreen(game.x + game.vx * ahead, game.y + game.vy * ahead);
+  popScale = Math.max(0, popScale - 0.08);
+  if (game.safe > 0) {
+    // Щит виден, пока игрока нельзя ударить
+    const r = bulk(game) * zoom + 7;
+    if (game.safe > 0.5 || Math.floor(now / 90) % 2) dots(x, y, r, 26, C.cyan, now / 500, 2);
+  }
+  const rim = game.cracked ? (Math.floor(now / 140) % 2 ? '#ff4d6a' : '#ffd24a') : '#dff6ff';
+  const r = size(bulk(game));
+  drawBody(game.stage, x, y, r, { k: k * (1 + popScale * 0.12), rot: lookOf(game.stage) === null ? game.rot : now / 1400, variant: 3, rim });
+  if (game.cracked) drawCrack(x, y, r, game.rot, '#ff4d6a', '#ffe08a');
+  for (const q of rings) dots(x, y, q.r + (q.to - q.r) * (1 - Math.min(1, q.life / 1.5) ** 2), 60, q.color, 0, 2);
+}
+
+// ---------- интерфейс ----------
+
+function drawHud() {
+  const need = needOf(game.stage), w = 116, x = CX - w / 2;
+  shown += (game.got - shown) * 0.25;
+  const y = 9, k = Math.min(1, shown / need);
+  frame(x, y, w, 15, C.panel, C.line);
+  rect(x + 1, y + 1, (w - 2) * k, 13, popScale > 0.3 ? '#48c98a' : '#237a5a');
+  text(`${game.got} / ${need}`, CX, y + 4, '#ffffff', { align: 'center' });
+  drawBody(game.stage, x - 12, y + 7, 7, { rot: now / 1400, variant: 3 });
+  drawBody(game.stage + 1, x + w + 13, y + 7, 9, { rot: now / 1400 });
+  text(nameOf(game.stage), CX, y + 20, tintOf(game.stage), { align: 'center' });
+  text(String(game.score), 6, y + 32, C.gold);
+  button(VW - 24, y + 26, 18, 17, '', () => { paused = true; });
+  rect(VW - 18, y + 31, 2, 7, C.text); rect(VW - 14, y + 31, 2, 7, C.text);
+
+  let msg = null;
+  if (banner && banner.text === T.saved && now < banner.until) msg = [banner.text, banner.color];
+  else if (game.cracked) msg = [t('cracked', Math.max(1, healNeed(game) - game.healed)), Math.floor(now / 250) % 2 ? C.red : C.gold];
+  else if (banner && now < banner.until) msg = [banner.text, banner.color, banner.big];
+  else {
+    banner = banner?.next ? { ...banner.next, until: now + 2600 } : null;
+    if (game.stage === 0 && moved < 1.2) msg = [touchMode ? T.hintTouch : T.hintMouse, C.text];
+    else if (game.stage === 0 && game.total < 4) msg = [T.hintEat, C.text];
+    else if (game.stage === 1 && !meta.seenNew) { meta.seenNew = true; saveMeta(); banner = { text: T.hintNew, color: C.green, until: now + 3000 }; }
+  }
+  if (msg && !game.over) {
+    const big = msg[2] && textWidth(msg[0], 2) < VW - 10, w2 = textWidth(msg[0], big ? 2 : 1), my = Math.round(VH * 0.24);
+    ctx.globalAlpha = 0.6; rect(CX - w2 / 2 - 6, my - 5, w2 + 12, big ? 24 : 17, C.bg); ctx.globalAlpha = 1;
+    text(msg[0], CX, my, msg[1], { align: 'center', scale: big ? 2 : 1 });
+  }
+  // Запасные жизни под счётом
+  for (let i = 0; i < game.lives; i++) icon('life', 6 + i * 12, y + 44);
+  if (game.up.dash) drawDash();
+  if (stick && !paused) {
+    const dx = pointer.x - stick.x, dy = pointer.y - stick.y, l = Math.hypot(dx, dy) || 1, m = Math.min(l, 26);
+    ctx.globalAlpha = 0.5;
+    dots(stick.x, stick.y, 26, 40, C.dim);
+    sprite(silhouette(8, C.cyan), stick.x + (dx / l) * m, stick.y + (dy / l) * m);
+    ctx.globalAlpha = 1;
+  }
+}
+
+// Кнопка рывка: круг заполняется, пока рывок восстанавливается
+const dashSpot = () => ({ x: VW - 32, y: VH - 44, r: 22 });
+function drawDash() {
+  const { x, y, r } = dashSpot(), part = dashPart(game), ready = canDash(game);
+  ctx.globalAlpha = ready ? 0.9 : 0.5;
+  sprite(silhouette(r, C.panel2), x, y);
+  dots(x, y, r, Math.round(44 * part), ready ? C.cyan : C.dim, -Math.PI / 2, 2);
+  icon('dash', x - 9, y - 9, 2, ready ? null : C.dim);
+  ctx.globalAlpha = 1;
+}
+
+const veil = (a) => { ctx.globalAlpha = a; rect(-20, -20, VW + 40, VH + 40, C.bg); ctx.globalAlpha = 1; };
+const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+
+function drawPause() {
+  veil(0.72);
+  hot = [];
+  const y = Math.floor(VH / 2) - 56;
+  text(T.paused, CX, y, C.text, { align: 'center', scale: 2 });
+  button(CX - 80, y + 30, 160, 32, T.resume, () => { paused = false; }, { color: C.go, primary: true, scale: 2 });
+  button(CX - 80, y + 70, 160, 22, T.toMenu, toMenu);
+}
+
+function drawStageRow(y, reached) {
+  for (let i = 0; i < STAGES; i++) {
+    const x = CX - 94 + i * 17, r = 4 + Math.round(i * 0.3);
+    if (i <= reached) drawBody(i, x, y, r, { rot: now / 1400 + i, variant: 3 });
+    else sprite(silhouette(r, '#232b57'), x, y);
+  }
+}
+
+function drawEnd() {
+  veil(0.78);
+  const y = Math.floor((VH - 330) / 2) + 6;
+  text(T.dead, CX, y, C.red, { align: 'center', scale: 2 });
+  drawBody(game.stage, CX, y + 64, 36, { rot: now / 1400, variant: 3 });
+  text(T.reached, CX, y + 108, C.dim, { align: 'center' });
+  const name = nameOf(game.stage);
+  text(name, CX, y + 119, tintOf(game.stage), { align: 'center', scale: textWidth(name, 2) < 206 ? 2 : 1 });
+  text(String(game.score), CX, y + 142, C.gold, { align: 'center', scale: 4, shadow: '#7a4b12' });
+  text(record ? T.record : t('best', meta.best), CX, y + 176, record ? C.green : C.dim, { align: 'center' });
+  text(t('stones', game.total, clock(game.time)), CX, y + 187, C.text, { align: 'center' });
+  const gain = t('dust', game.dust), gw = textWidth(gain);
+  text(gain, CX + 6, y + 199, C.cyan, { align: 'center' });
+  icon('dust', CX - gw / 2 - 7, y + 198);
+  drawStageRow(y + 216, game.stage);
+  button(CX - 80, y + 228, 160, 32, T.again, start, { color: C.go, primary: true, scale: 2 });
+  shopButton(y + 266);
+  button(CX - 80, y + 294, 77, 20, T.share, share, { color: '#6b4a12', ink: C.gold });
+  button(CX + 3, y + 294, 77, 20, T.toMenu, toMenu);
+}
+
+function drawMenu() {
+  const y = Math.floor((VH - MIN_H) / 2), cy = y + 122, cycle = reduced ? 9 : (now / 420) % 17, n = Math.floor(cycle), spin = now / 1600;
+  text(T.title, CX, y + 22, C.gold, { scale: 4, align: 'center', shadow: '#7a4b12' });
+  text(T.tagline, CX, y + 58, C.dim, { align: 'center' });
+  // Заставка показывает суть игры: камни впитываются, и астероид растёт
+  for (let i = 0; i < 14; i++) dots(CX, cy, 60 + i * 5, 3, '#1c2450', i * 1.3 + now / 6000);
+  for (let i = n; i < n + 3; i++) {
+    const a = i * 2.4 + 0.6, d = (i + 1 - cycle) * 34;
+    if (i < 16) sprite(rock(5 + (i * 3) % 4, i % 5, a + spin), CX + Math.cos(a) * d, cy + Math.sin(a) * d * 0.8);
+  }
+  drawBody(1, CX, cy, 17 + Math.min(16, n), { rot: spin, rim: '#dff6ff' });
+  button(CX - 80, y + 184, 160, 34, T.play, start, { color: C.go, primary: true, scale: 2 });
+  shopButton(y + 224);
+  // До Солнца этапы видны сразу, а дальше открываются по мере рекордов
+  drawStageRow(y + 263, Math.max(SUN, meta.far));
+  if (meta.best) {
+    text(t('best', meta.best), CX, y + 280, C.gold, { align: 'center' });
+    text(t('far', nameOf(meta.far)), CX, y + 292, C.dim, { align: 'center' });
+  }
+  button(CX - 80, y + 310, 77, 19, meta.lang === 'ru' ? 'ENGLISH' : 'РУССКИЙ', () => {
+    meta.lang = meta.lang === 'ru' ? 'en' : 'ru'; T = TEXT[meta.lang]; document.documentElement.lang = meta.lang; saveMeta();
+  }, { color: C.panel });
+  button(CX + 3, y + 310, 77, 19, meta.mute ? T.soundOff : T.soundOn, () => { meta.mute = !meta.mute; setMuted(meta.mute); saveMeta(); }, { color: C.panel });
+}
+
+// ---------- улучшения ----------
+
+const ICONS = {
+  dust: ['....a....', '....a....', '...aba...', '.aabbbaa.', 'aabbbbbaa', '.aabbbaa.', '...aba...', '....a....', '....a....'],
+  pull: ['cc.....cc', 'cc.....cc', 'aa.....aa', 'aa.....aa', 'aa.....aa', 'aaa...aaa', '.aaaaaaa.', '..aaaaa..', '.........'],
+  dash: ['a...a....', 'aa..aa...', '.aa..aa..', '..aa..aa.', '...aa..aa', '..aa..aa.', '.aa..aa..', 'aa..aa...', 'a...a....'],
+  heal: ['.........', '...aaa...', '...aba...', '.aaabaaa.', '.abbbbba.', '.aaabaaa.', '...aba...', '...aaa...', '.........'],
+  life: ['.........', '.aa...aa.', 'abba.aaaa', 'abaaaaaaa', 'aaaaaaaaa', '.aaaaaaa.', '..aaaaa..', '...aaa...', '....a....'],
+  start: ['....a....', '...aaa...', '..aaaaa..', '.aaaaaaa.', '...aaa...', '...aaa...', '...bbb...', '.........', '...bbb...'],
+};
+const INKS = { dust: ['#4aa8f0', '#e4f7ff'], pull: ['#ff4d6a', '', '#e2e8ff'], dash: ['#7fe3ff'], heal: ['#1f7a56', '#6dff9c'], life: ['#ff4d6a', '#ffd0d8'], start: ['#ffd24a', '#ff8a1e'] };
+function icon(name, x, y, k = 1, flat = null) {
+  ICONS[name].forEach((row, j) => { for (let i = 0; i < row.length; i++) if (row[i] !== '.') rect(x + i * k, y + j * k, k, k, flat ?? INKS[name]['abc'.indexOf(row[i])]); });
+}
+const priceOf = (key) => UPGRADES[key][meta.up[key] ?? 0];
+const affordable = () => Object.keys(UPGRADES).some((key) => priceOf(key) <= meta.dust);
+function shopButton(y) {
+  // Кнопка светится, когда уже можно что-то купить
+  const glow = affordable(), lit = glow && (reduced || Math.floor(now / 450) % 2);
+  button(CX - 80, y, 160, 22, T.upgrades, () => { keepRecord(); screen = 'shop'; clearFx(); }, { color: glow ? '#1c5f86' : C.panel2, ink: lit ? '#ffffff' : C.cyan });
+  icon('dust', CX - 72, y + 6);
+}
+function buy(key) {
+  const price = priceOf(key);
+  if (price === undefined) return;
+  if (price > meta.dust) { toast = { text: T.poor, until: now + 1300 }; return; }
+  meta.dust -= price; meta.up = { ...meta.up, [key]: (meta.up[key] ?? 0) + 1 };
+  saveMeta(); sfx.buy();
+}
+function drawShop() {
+  const y = Math.floor((VH - MIN_H) / 2) + 8, sum = String(meta.dust);
+  text(T.upgrades, CX, y, C.text, { align: 'center', scale: 2 });
+  icon('dust', CX - textWidth(sum, 2) / 2 - 24, y + 21, 2);
+  text(sum, CX + 4, y + 23, C.cyan, { align: 'center', scale: 2 });
+  Object.entries(UPGRADES).forEach(([key, costs], i) => {
+    const top = y + 46 + i * 45, have = meta.up[key] ?? 0, price = priceOf(key), can = price <= meta.dust;
+    frame(CX - 104, top, 208, 41, C.panel, C.line);
+    icon(key, CX - 98, top + 11, 2);
+    text(T.upNames[i], CX - 74, top + 6, C.text);
+    text(T.upTexts[i], CX - 74, top + 17, C.dim);
+    costs.forEach((_, n) => rect(CX - 74 + n * 12, top + 30, 9, 4, n < have ? C.green : '#2a3266'));
+    if (price === undefined) text(T.max, CX + 78, top + 17, C.green, { align: 'center' });
+    else {
+      button(CX + 55, top + 9, 45, 23, '', () => buy(key), { color: can ? C.go : C.panel2 });
+      icon('dust', CX + 59, top + 15); text(String(price), CX + 85, top + 17, can ? '#ffffff' : C.dim, { align: 'center' });
+    }
+  });
+  button(CX - 104, y + 276, 134, 32, T.play, start, { color: C.go, primary: true, scale: 2 });
+  button(CX + 35, y + 276, 69, 32, T.toMenu, toMenu);
+}
+
+// На сайте к результату добавляется ссылка. Русский адрес показываем по-русски
+const LINK = location.protocol === 'https:' || location.hostname.startsWith('xn--') ? (location.origin + location.pathname).replace('xn--e1ajghbqdgc4g.xn--p1ai', 'космотесты.рф').replace(/(index\.html)?$/, '') : '';
+function shareText() {
+  const name = nameOf(game.stage), done = Math.min(STAGES, game.stage + 1);
+  return `☄️ ${T.shareTitle}: ${name[0] + name.slice(1).toLowerCase()} ${'🟩'.repeat(done)}${'⬛'.repeat(STAGES - done)}\n⭐ ${game.score} · ⏱ ${clock(game.time)}${LINK && '\n' + LINK}`;
+}
+async function share() {
+  const body = shareText();
+  try {
+    if (navigator.share && matchMedia('(pointer: coarse)').matches) { await navigator.share({ text: body }); return; }
+    await navigator.clipboard.writeText(body);
+    toast = { text: T.copied, until: now + 1800 };
+  } catch (err) { if (err?.name !== 'AbortError') toast = { text: T.copyFail, until: now + 1800 }; }
+}
+
+// ---------- ввод ----------
+
+const setPointer = (e) => { pointer.x = (e.clientX * DPR) / S; pointer.y = (e.clientY * DPR) / S; };
+const inPlay = () => screen === 'play' && !paused && !game.over;
+canvas.addEventListener('pointerdown', (e) => {
+  if (e.button) return;
+  // Рывок срабатывает сразу и не сбивает палец, который управляет полётом
+  if (inPlay() && game.up.dash && e.pointerType !== 'mouse') {
+    const spot = dashSpot();
+    if (Math.hypot((e.clientX * DPR) / S - spot.x, (e.clientY * DPR) / S - spot.y) < spot.r + 8) { unlockAudio(); wantDash = true; return; }
+  }
+  unlockAudio(); setPointer(e); touchMode = e.pointerType === 'touch';
+  try { canvas.setPointerCapture(e.pointerId); } catch { /* указатель уже отпущен */ }
+  const hit = hot.find((r) => inside(pointer, r));
+  if (hit) { press = hit; return; }
+  if (inPlay() && e.pointerType === 'mouse') wantDash = true;
+  if (screen === 'play' && !paused && e.pointerType !== 'mouse') { stick = { x: pointer.x, y: pointer.y, id: e.pointerId }; mouse = null; }
+});
+canvas.addEventListener('pointermove', (e) => {
+  if (stick && e.pointerId !== stick.id) return;
+  setPointer(e);
+  if (e.pointerType === 'mouse') { mouse = true; touchMode = false; }
+  canvas.style.cursor = hot.some((r) => inside(pointer, r)) ? 'pointer' : 'default';
+  // Джойстик едет за пальцем, чтобы разворот всегда был быстрым
+  if (stick) { const dx = pointer.x - stick.x, dy = pointer.y - stick.y, l = Math.hypot(dx, dy); if (l > 34) { stick.x += (dx / l) * (l - 34); stick.y += (dy / l) * (l - 34); } }
+});
+canvas.addEventListener('pointerup', (e) => {
+  if (stick && e.pointerId !== stick.id) return;
+  setPointer(e);
+  if (press) { const p = press; press = null; if (inside(pointer, p)) { sfx.tap(); p.fn(); } }
+  stick = null;
+  if (e.pointerType === 'touch') pointer.x = pointer.y = -99;
+});
+canvas.addEventListener('pointercancel', () => { press = null; stick = null; });
+canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+addEventListener('keydown', (e) => {
+  if (e.ctrlKey || e.metaKey) return;
+  if (/^(Arrow|Key[WASD]$)/.test(e.code)) { keys.add(e.code); if (e.code.startsWith('Arrow')) e.preventDefault(); return; }
+  if (e.repeat) return;
+  if (e.code === 'Space' && inPlay()) { e.preventDefault(); wantDash = true; return; }
+  if (e.code === 'Space' || e.code === 'Enter') { e.preventDefault(); unlockAudio(); hot.find((r) => r.primary)?.fn(); } else if (e.code === 'Escape') {
+    if (screen === 'play' && !endAt) paused = !paused; else if (screen === 'end' || screen === 'shop') toMenu();
+  }
+});
+addEventListener('keyup', (e) => keys.delete(e.code));
+function autoPause() { keys.clear(); stick = null; if (screen === 'play' && !endAt) paused = true; }
+addEventListener('blur', () => keys.clear());
+addEventListener('pagehide', () => { if (screen === 'play') keepRecord(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) autoPause(); });
+
+// ---------- цикл ----------
+
+function drawStars() {
+  // Несколько слоёв звёзд с разной скоростью дают ощущение полёта
+  const idle = screen === 'menu' || screen === 'shop', px = idle ? now / 90 : cam.x * zoomOf(game?.stage ?? 0), py = idle ? 0 : cam.y * zoomOf(game?.stage ?? 0);
+  for (const s of stars) {
+    const depth = s.k > 0.85 ? 0.45 : s.k > 0.5 ? 0.22 : 0.1;
+    const x = (((s.x * VW - px * depth) % VW) + VW) % VW, y = (((s.y * VH - py * depth) % VH) + VH) % VH;
+    rect(x, y, s.k > 0.95 ? 2 : 1, s.k > 0.95 ? 2 : 1, s.k > 0.85 ? '#7f95d6' : s.k > 0.5 ? '#3d4a86' : '#232b57');
+  }
+}
+
+function draw(dt) {
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.imageSmoothingEnabled = false;
+  ctx.fillStyle = C.bg; ctx.fillRect(0, 0, canvas.width, canvas.height);
+  shake = Math.max(0, shake - dt * 0.022);
+  const j = () => (shake ? Math.round((Math.random() - 0.5) * shake) * S : 0);
+  ctx.setTransform(S, 0, 0, S, j(), j());
+  drawStars();
+  hot = [];
+  const live = paused ? 0 : dt;
+  if (screen === 'menu') drawMenu();
+  else if (screen === 'shop') drawShop();
+  else {
+    drawWorld(live);
+    rings = rings.filter((r) => (r.life -= live / 520) > 0);
+    sparks = sparks.filter((p) => (p.life -= live / 1000) > 0);
+    for (const p of sparks) { p.x += (p.vx * live) / 1000; p.y += (p.vy * live) / 1000; rect(p.x, p.y, p.size, p.size, p.color); }
+    floats = floats.filter((f) => (f.life -= live / 900) > 0);
+    for (const f of floats) { f.y -= live * 0.018; text(f.text, f.x, f.y, f.color, { align: 'center', scale: f.scale, shadow: C.black }); }
+    if (flash > 0) { flash = Math.max(0, flash - dt / 500); ctx.globalAlpha = reduced ? 0 : flash * 0.6; rect(-20, -20, VW + 40, VH + 40, '#ffffff'); ctx.globalAlpha = 1; }
+    if (screen === 'play') { drawHud(); if (paused) drawPause(); } else drawEnd();
+  }
+  if (toast && now < toast.until) {
+    const w = textWidth(toast.text) + 14;
+    frame(CX - w / 2, VH - 24, w, 17, C.panel2, C.gold);
+    text(toast.text, CX, VH - 19, C.text, { align: 'center' });
+  }
+}
+
+let last = performance.now();
+function loop(time) {
+  const dt = Math.min(60, Math.max(0, time - last));
+  last = time; now = time;
+  requestAnimationFrame(loop); // сначала следующий кадр, чтобы случайный сбой не остановил игру
+  if (screen === 'play' && !paused) update(dt);
+  draw(dt);
+}
+document.documentElement.lang = meta.lang;
+requestAnimationFrame(loop);
+
+// Доступ для проверки в браузере: открыть страницу с #debug
+if (location.hash === '#debug') window.debug = {
+  get game() { return game; }, get screen() { return screen; }, get paused() { return paused; }, get hot() { return hot; }, get view() { return { VW, VH, S, zoom }; },
+  meta, step, react, isDanger, zoomOf, shareText, keys,
+};
+
+return {  };
+})();
+</script>
+</body>
+</html>
