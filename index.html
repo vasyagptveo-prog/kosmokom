@@ -54,6 +54,7 @@ const dashPart = (g) => 1 - Math.max(0, g.dashWait) / (DASH_WAIT[level(g, 'dash'
 const healNeed = (g) => Math.ceil(needOf(g.stage) * (0.5 - 0.07 * level(g, 'heal')));
 const SWELL = 0.2;         // настолько игрок раздувается к концу этапа
 const SAFE_TIME = 1.7;     // неуязвимость после удара, секунд
+const WAVE_TIME = 5, WAVE_GAP = 0.3; // после перехода новые опасные тела прилетают по одному, а не стеной
 const SPEED = 80, ACCEL = 5.5;
 const EDIBLE = 0.8;               // меньше этой доли твоего размера - можно собирать
 const PULL = 14;                  // на таком расстоянии камни сами тянутся к игроку
@@ -85,7 +86,7 @@ function createGame({ seed, view = { w: 216, h: 400 }, up = {} }) {
   const g = {
     rng: hashSeed(seed), time: 0, nextId: 1, stage: up.start ?? 0, up: { ...up }, lives: up.life ?? 0, dust: 0, dashWait: 0, got: 0, total: 0, score: 0, hits: 0,
     x: 0, y: 0, vx: 0, vy: 0, rot: 0, spin: 0.6, stones: [], cracked: false, healed: 0, safe: 0,
-    things: [], over: false, view,
+    things: [], over: false, view, waveEnd: 0, nextFoe: 0,
   };
   populate(g, true);
   return g;
@@ -132,7 +133,10 @@ function populate(g, first = false) {
   const wantFood = foodLimit(g), wantDanger = Math.round(area * thin / DANGER_AREA[Math.min(g.stage, DANGER_AREA.length - 1)]);
   for (let i = 0; first && i < NEAR_FOOD; i++, food++) addThing(g, false, 'near');
   while (food++ < wantFood) addThing(g, false, first);
-  while (danger++ < wantDanger) addThing(g, true, first);
+  while (danger++ < wantDanger) {
+    if (g.time < g.waveEnd) { if (g.time < g.nextFoe) break; g.nextFoe = g.time + WAVE_GAP; }
+    addThing(g, true, first);
+  }
 }
 
 // Впитанные камни раздувают игрока. Предел 20% выбран так, чтобы ровесник
@@ -273,7 +277,12 @@ function grow(g, events) {
   g.score += 100 * (g.stage + 1);
   g.dust += STAGE_DUST;
   g.stage++; g.stones = []; g.got = 0; g.cracked = false; g.safe = 2.2;
-  const news = { type: 'grow', from, stage: g.stage, dust: [] };
+  g.waveEnd = g.time + WAVE_TIME; g.nextFoe = g.time + WAVE_GAP;
+  // Масштаб сменился, но на экране всё должно остаться на своих местах и лететь
+  // с прежней скоростью: растягиваем мир во столько же раз, во сколько отъехала камера
+  const stretch = zoomOf(from) / zoomOf(g.stage);
+  for (const o of [g, ...g.things]) { o.x *= stretch; o.y *= stretch; o.vx *= stretch; o.vy *= stretch; }
+  const news = { type: 'grow', from, stage: g.stage, stretch, dust: [] };
   events.push(news);
   if (g.stage === SUN) events.push({ type: 'sun' });
   // Старые камни становятся пылью: на новом этапе нужны камни покрупнее
@@ -696,7 +705,7 @@ function resize() {
 
 // ---------- состояние ----------
 
-let game = null, screen = 'menu', paused = false, zoom = 1, cam = { x: 0, y: 0 }, drift = { x: 0, y: 0 }, acc = 0, now = 0;
+let game = null, screen = 'menu', paused = false, zoom = 1, big = 1, cam = { x: 0, y: 0 }, drift = { x: 0, y: 0 }, acc = 0, now = 0;
 let hot = [], press = null, stick = null, floats = [], sparks = [], ghosts = [], rings = [], shake = 0, freeze = 0, flash = 0;
 let banner = null, toast = null, endAt = 0, record = false, shown = 0, moved = 0, mouse = null, touchMode = matchMedia('(pointer: coarse)').matches, popScale = 0, wantDash = false, banked = 0;
 const pointer = { x: -99, y: -99 }, keys = new Set();
@@ -707,7 +716,7 @@ const clearFx = () => { floats = []; sparks = []; ghosts = []; rings = []; shake
 function start() {
   game = createGame({ seed: Date.now().toString(36) + Math.random().toString(36).slice(2, 8), view: { w: VW, h: VH }, up: meta.up });
   clearFx();
-  zoom = zoomOf(game.stage); wantDash = false; banked = 0; cam = { x: 0, y: 0 }; acc = 0; shown = 0; moved = 0; paused = false; endAt = 0; record = false; mouse = null;
+  zoom = zoomOf(game.stage); big = 1; wantDash = false; banked = 0; cam = { x: 0, y: 0 }; acc = 0; shown = 0; moved = 0; paused = false; endAt = 0; record = false; mouse = null;
   screen = 'play';
   if (game.up.dash && !meta.seenDash) { meta.seenDash = true; saveMeta(); banner = { text: touchMode ? T.hintDashTouch : T.hintDashMouse, color: C.cyan, until: now + 4000 }; }
 }
@@ -793,6 +802,10 @@ function react(events) {
     } else if (e.type === 'grow') {
       sfx.grow(); if (!reduced) shake = 5; flash = 0.35;
       rings.push({ r: 10, to: Math.max(VW, VH) * 0.6, life: 1.5, color: tintOf(e.stage) });
+      // Мир растянулся вместе с масштабом: на экране всё на прежних местах, меняются только размеры
+      zoom = zoomOf(e.stage); big *= e.stretch;
+      for (const o of [cam, drift]) { o.x *= e.stretch; o.y *= e.stretch; }
+      for (const gh of ghosts) for (const key of ['x', 'y', 'dx', 'dy']) if (key in gh) gh[key] *= e.stretch;
       for (const d of e.dust) ghosts.push({ mode: 'fade', stage: e.from, x: d.x, y: d.y, r: d.r, s: d, life: 1 });
       const extra = T.traits[e.stage - SUN];
       banner = { text: t('grown', nameOf(e.stage)), color: C.green, until: now + 2200, big: true, next: extra && { text: extra, color: C.gold } };
@@ -842,8 +855,7 @@ function update(dt) {
     moved += Math.hypot(ix, iy) * STEP;
     if (events.length) react(events);
   }
-  const goal = zoomOf(game.stage);
-  zoom = Math.exp(Math.log(zoom) + (Math.log(goal) - Math.log(zoom)) * Math.min(1, dt / 330));
+  big = big ** (1 - Math.min(1, dt / 330)); // после перехода все плавно уменьшаются до нового размера
   // Камера чуть смотрит вперёд по ходу полёта
   const tx = game.vx * 0.3, ty = game.vy * 0.3, k = Math.min(1, dt / 420);
   drift.x += (tx - drift.x) * k; drift.y += (ty - drift.y) * k;
@@ -854,15 +866,15 @@ function update(dt) {
 // ---------- мир ----------
 
 function drawWorld(dt) {
-  const target = zoomOf(game.stage), k = zoom / target, ahead = paused || freeze > 0 || game.over ? 0 : acc, half = Math.max(VW, VH);
+  const k = big, ahead = paused || freeze > 0 || game.over ? 0 : acc, half = Math.max(VW, VH);
   const pulse = reduced ? 0 : Math.sin(now / 170);
-  const size = (r) => Math.max(2, Math.round(r * target));
+  const size = (r) => Math.max(2, Math.round(r * zoom));
   let red = false, nearRed = false;
 
   // Камни рисуются первыми, чтобы пролетать под планетами
   const order = [...game.things.filter((e) => e.kind === 'rock'), ...game.things.filter((e) => e.kind !== 'rock')];
   for (const e of order) {
-    const danger = isDanger(game, e), [x, y] = toScreen(e.x + e.vx * ahead, e.y + e.vy * ahead), r = e.r * zoom;
+    const danger = isDanger(game, e), [x, y] = toScreen(e.x + e.vx * ahead, e.y + e.vy * ahead), r = e.r * zoom * k;
     if (Math.abs(x - CX) > half || x < -r - 4 || y < -r - 4 || x > VW + r + 4 || y > VH + r + 4) {
       if (danger) edgeMark(x, y, r, e);
       continue;
@@ -915,7 +927,7 @@ function drawPlayer(ahead, k, size) {
   popScale = Math.max(0, popScale - 0.08);
   if (game.safe > 0) {
     // Щит виден, пока игрока нельзя ударить
-    const r = bulk(game) * zoom + 7;
+    const r = bulk(game) * zoom * big + 7;
     if (game.safe > 0.5 || Math.floor(now / 90) % 2) dots(x, y, r, 26, C.cyan, now / 500, 2);
   }
   const rim = game.cracked ? (Math.floor(now / 140) % 2 ? '#ff4d6a' : '#ffd24a') : '#dff6ff';
