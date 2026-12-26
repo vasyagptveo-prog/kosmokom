@@ -30,6 +30,10 @@
   form button { flex: 1; padding: 10px; background: #1e2450; border: 2px solid #323c78; color: #e2e8ff; font: inherit; cursor: pointer; }
   form button:first-child { background: #1f7a56; border-color: #35b483; color: #fff; }
   form button:focus-visible { outline: 2px solid #7fe3ff; outline-offset: 2px; }
+  form button.wide { width: 100%; margin-bottom: 16px; }
+  form output { display: block; margin-bottom: 4px; padding: 6px; background: #070816; color: #ffd24a; font-size: 32px; letter-spacing: 2px; text-align: center; user-select: all; -webkit-user-select: all; }
+  form label { display: block; }
+  form [hidden] { display: none; }
   form button:disabled { opacity: 0.6; }
 </style>
 </head>
@@ -70,13 +74,24 @@ const needOf = (stage) => NEED[Math.min(stage, STAGES - 1)];
 const TRAITS = { 8: { pull: 2.2 }, 9: { speed: 1.25 }, 10: { pull: 5 } };
 const traitOf = (stage) => ({ speed: 1, pull: 1, ...(TRAITS[stage] ?? (stage >= STAGES - 1 ? { speed: 1.15, pull: 3 } : {})) });
 const RUSH = 190;                 // предел прибавки к скорости опасных тел
+// С десятой галактики предел растёт без конца: иначе с полным древом партия не кончается
+const RUSH_FROM = 20, RUSH_MORE = 9;
+const rushOf = (stage) => Math.min(RUSH, stage * 6 + Math.max(0, stage - SUN) * 5) + Math.max(0, stage - RUSH_FROM) * RUSH_MORE;
 // Улучшения за звёздную пыль: цена каждого уровня. Без них сложность эталонная
-const UPGRADES = { pull: [40, 120, 300, 600], dash: [60, 250, 600], heal: [50, 200, 450], life: [200, 700], start: [80, 300, 700] };
+const UPGRADES = { pull: [40, 120, 300, 600], dash: [60, 250, 600], heal: [50, 200, 450], life: [200, 700], start: [80, 300, 700], ram: [1400], shield: [900], pulse: [400] };
+// Способности включает сам игрок. В партию берут одну
+const SKILLS = ['dash', 'pulse', 'shield'];
 const STAGE_DUST = 10;     // пыль за каждый новый этап, а за камень - одна
-const DASH_WAIT = [0, 6, 4.5, 3.2], DASH_SPEED = 270, DASH_SAFE = 0.35;
+const WAIT = { dash: [0, 6, 4.5, 3.2], pulse: [0, 13], shield: [0, 15] }; // секунд на перезарядку
+const DASH_SPEED = 270, DASH_SAFE = 0.35, RAM_BITS = 5;
+const SHIELD_TIME = 3;
+const PULSE_REACH = 165;   // импульс зовёт камни с такого расстояния
+const PULSE_TIME = 1.6, PULSE_SPEED = 200;
 const level = (g, key) => g.up[key] ?? 0;
-const canDash = (g) => level(g, 'dash') > 0 && g.dashWait <= 0;
-const dashPart = (g) => 1 - Math.max(0, g.dashWait) / (DASH_WAIT[level(g, 'dash')] || 1);
+const skillOf = (g) => SKILLS.find((k) => level(g, k) > 0) ?? null;
+const waitOf = (g) => WAIT[skillOf(g)][level(g, skillOf(g))];
+const canUse = (g) => skillOf(g) !== null && g.wait <= 0;
+const readyPart = (g) => 1 - Math.max(0, g.wait) / waitOf(g);
 // Сколько камней затягивает трещину: 5 в начале и 19 на Юпитере
 const healNeed = (g) => Math.ceil(needOf(g.stage) * (0.5 - 0.07 * level(g, 'heal')));
 const SWELL = 0.2;         // настолько игрок раздувается к концу этапа
@@ -121,7 +136,7 @@ const px = (g, v) => v / zoomOf(g.stage);
 
 function createGame({ seed, view = { w: 216, h: 400 }, up = {} }) {
   const g = {
-    rng: hashSeed(seed), time: 0, nextId: 1, stage: up.start ?? 0, up: { ...up }, lives: up.life ?? 0, dust: 0, dashWait: 0, got: 0, total: 0, score: 0, hits: 0,
+    rng: hashSeed(seed), time: 0, nextId: 1, stage: up.start ?? 0, up: { ...up }, lives: up.life ?? 0, dust: 0, wait: 0, ram: 0, shield: 0, got: 0, total: 0, score: 0, hits: 0,
     x: 0, y: 0, vx: 0, vy: 0, rot: 0, spin: 0.6, stones: [], cracked: false, healed: 0, safe: 0,
     things: [], over: false, view, waveEnd: 0, nextFoe: 0,
     event: null, nextEvent: EVENT_FIRST, lastEvent: '',
@@ -146,7 +161,7 @@ function addThing(g, danger, first) {
     // Летят примерно в сторону игрока, но с промахом, чтобы можно было увернуться
     // и чем дальше после Солнца, тем точнее целятся
     const miss = Math.max(0.45, 1.2 - Math.max(0, g.stage - SUN) * 0.07);
-    const dir = a + Math.PI + between(g, -miss, miss), v = px(g, between(g, 13, 27) + Math.min(RUSH, g.stage * 6 + Math.max(0, g.stage - SUN) * 5)) / (1 + (tier - g.stage) * 0.35);
+    const dir = a + Math.PI + between(g, -miss, miss), v = px(g, between(g, 13, 27) + rushOf(g.stage)) / (1 + (tier - g.stage) * 0.35);
     Object.assign(e, { kind: 'body', tier, r: radiusOf(tier), vx: cos(dir) * v, vy: sin(dir) * v });
   } else {
     const v = px(g, between(g, 0, 9)), dir = rand(g) * 6.28;
@@ -227,8 +242,28 @@ function happen(g, events) {
 const bulk = (g) => radiusOf(g.stage) * (1 + SWELL * Math.min(1, g.got / needOf(g.stage)));
 const touches = (g, e, slack) => hypot(e.x - g.x, e.y - g.y) < bulk(g) + e.r - slack;
 
+// Способность: dx, dy - куда ведут, а без управления - куда летит игрок
+function use(g, dx, dy, events) {
+  const skill = skillOf(g), d = hypot(dx, dy);
+  if (skill === 'dash') {
+    if (!d) return;
+    // На миг рывка игрок неуязвим
+    g.vx = (dx / d) * px(g, DASH_SPEED); g.vy = (dy / d) * px(g, DASH_SPEED);
+    g.safe = Math.max(g.safe, DASH_SAFE);
+    if (level(g, 'ram')) g.ram = DASH_SAFE;
+  } else if (skill === 'shield') {
+    g.shield = SHIELD_TIME; g.safe = Math.max(g.safe, SHIELD_TIME);
+  } else {
+    // Радиус в пикселях экрана одинаков для всех, поэтому широкий монитор не даёт больше камней
+    for (const e of g.things) if (!isDanger(g, e) && hypot(e.x - g.x, e.y - g.y) < px(g, PULSE_REACH)) { e.call = PULSE_TIME; if (e.life) e.life = Math.max(e.life, PULSE_TIME + 0.5); }
+  }
+  g.wait = waitOf(g);
+  events.push({ type: skill, x: g.x, y: g.y });
+}
+
 // ix, iy - куда направлен палец или мышь, длина от 0 до 1
-function step(g, ix = 0, iy = 0, dash = false) {
+// act - нажата кнопка способности
+function step(g, ix = 0, iy = 0, act = false) {
   const events = [];
   if (g.over) return events;
   g.time += STEP;
@@ -238,16 +273,8 @@ function step(g, ix = 0, iy = 0, dash = false) {
   const trait = traitOf(g.stage), top = px(g, SPEED * trait.speed);
   g.vx += (ix * top - g.vx) * ACCEL * STEP;
   g.vy += (iy * top - g.vy) * ACCEL * STEP;
-  g.dashWait = Math.max(0, g.dashWait - STEP);
-  if (dash && canDash(g)) {
-    // Рывок летит туда, куда ведут, а без управления - по ходу движения. На миг игрок неуязвим
-    const dx = len > 0.1 ? ix : g.vx, dy = len > 0.1 ? iy : g.vy, d = hypot(dx, dy);
-    if (d > 0) {
-      g.vx = (dx / d) * px(g, DASH_SPEED); g.vy = (dy / d) * px(g, DASH_SPEED);
-      g.dashWait = DASH_WAIT[level(g, 'dash')]; g.safe = Math.max(g.safe, DASH_SAFE);
-      events.push({ type: 'dash', x: g.x, y: g.y });
-    }
-  }
+  for (const key of ['wait', 'ram', 'shield']) g[key] = Math.max(0, g[key] - STEP);
+  if (act && canUse(g)) use(g, len > 0.1 ? ix : g.vx, len > 0.1 ? iy : g.vy, events);
   g.x += g.vx * STEP; g.y += g.vy * STEP;
   g.spin += ((g.vx / top) * 1.8 + 0.25 - g.spin) * 2 * STEP;
   g.rot += g.spin * STEP;
@@ -259,10 +286,24 @@ function step(g, ix = 0, iy = 0, dash = false) {
     if (e.life && (e.life -= STEP) <= 0) e.gone = true;
     if (e.safe) e.safe = Math.max(0, e.safe - STEP);
     if (e.drag) { e.vx *= 0.965; e.vy *= 0.965; }
+    // Позванный импульсом камень летит прямо к игроку
+    if (e.call) {
+      const cx = g.x - e.x, cy = g.y - e.y, c = hypot(cx, cy) || 1;
+      e.call = Math.max(0, e.call - STEP); e.vx = (cx / c) * px(g, PULSE_SPEED); e.vy = (cy / c) * px(g, PULSE_SPEED);
+      if (!e.call) { e.vx *= 0.1; e.vy *= 0.1; }
+    }
     e.x += e.vx * STEP; e.y += e.vy * STEP; e.rot += e.spin * STEP;
     const dx = g.x - e.x, dy = g.y - e.y, d = hypot(dx, dy) || 1;
     if (isDanger(g, e)) {
-      if (!hit && g.safe <= 0 && touches(g, e, px(g, 1.5))) hit = e;
+      if (g.ram > 0 && !e.bolide && touches(g, e, 0)) {
+        // Таран: рывок разбивает одну опасную планету
+        g.ram = 0; g.safe = Math.max(g.safe, 0.6); smashed.push(e);
+      } else if (g.shield > 0 && !e.bolide && touches(g, e, -px(g, 5))) {
+        // От щита отскакивают
+        const away = px(g, 95);
+        if ((e.vx * dx + e.vy * dy) / d > -away * 0.5) events.push({ type: 'block', x: (g.x + e.x) / 2, y: (g.y + e.y) / 2 });
+        e.vx = -(dx / d) * away; e.vy = -(dy / d) * away;
+      } else if (!hit && g.safe <= 0 && touches(g, e, px(g, 1.5))) hit = e;
     } else if (e.lock <= 0) {
       const gap = d - size - e.r;
       if (gap < pull) { const k = px(g, 70) * (1 - Math.max(0, gap) / pull) * STEP; e.x += (dx / d) * k; e.y += (dy / d) * k; }
@@ -277,9 +318,10 @@ function step(g, ix = 0, iy = 0, dash = false) {
   // Планета меньше игрока не впитывается целиком, а разбивается: осколки надо собрать
   for (const e of smashed) {
     if (e.gone) continue;
+    const ram = isDanger(g, e);
     e.gone = true;
-    shatter(g, e, BREAK_BITS + (e.cracked ? 0 : CRACK_BITS), true);
-    events.push({ type: 'smash', x: e.x, y: e.y, r: e.r, tier: e.tier, variant: e.variant });
+    shatter(g, e, ram ? RAM_BITS : BREAK_BITS + (e.cracked ? 0 : CRACK_BITS), true);
+    events.push({ type: 'smash', ram, x: e.x, y: e.y, r: e.r, tier: e.tier, variant: e.variant });
   }
   if (smashed.length) g.things = g.things.filter((e) => !e.gone);
 
@@ -384,7 +426,7 @@ function grow(g, events) {
   const from = g.stage, before = g.things;
   g.score += 100 * (g.stage + 1);
   g.dust += STAGE_DUST;
-  g.stage++; g.stones = []; g.got = 0; g.cracked = false; g.safe = 2.2;
+  g.stage++; g.stones = []; g.got = 0; g.cracked = false; g.safe = Math.max(2.2, g.shield);
   g.waveEnd = g.time + WAVE_TIME; g.nextFoe = g.time + WAVE_GAP;
   // Масштаб сменился, но на экране всё должно остаться на своих местах и лететь
   // с прежней скоростью: растягиваем мир во столько же раз, во сколько отъехала камера
@@ -412,25 +454,55 @@ function grow(g, events) {
   }
 }
 
-return { STEP, sin, cos, STAGES, SUN, needOf, traitOf, UPGRADES, STAGE_DUST, canDash, dashPart, healNeed, SWELL, SAFE_TIME, EVENTS, COMET_DUST, LANE_TIME, radiusOf, screenRadius, zoomOf, createGame, isDanger, bolideTier, bulk, step };
+return { STEP, sin, cos, STAGES, SUN, needOf, traitOf, UPGRADES, SKILLS, STAGE_DUST, SHIELD_TIME, PULSE_REACH, skillOf, canUse, readyPart, healNeed, SWELL, SAFE_TIME, EVENTS, COMET_DUST, LANE_TIME, radiusOf, screenRadius, zoomOf, createGame, isDanger, bolideTier, bulk, step };
+})();
+const $save = (() => {
+// Перенос прогресса между устройствами: что едет и как соединяется с тем, что уже есть
+const { UPGRADES } = $engine;
+
+const count = (v, max = 1e9) => (Number.isSafeInteger(v) && v > 0 ? Math.min(v, max) : 0);
+function packSave({ token, name, up, dust, best, far, skill, sent }) {
+  return JSON.stringify({ token, name, up, dust, best, far, skill, sent });
+}
+// Присланному не верим на слово: берём только понятные поля. Из двух сохранений остаётся лучшее,
+// поэтому перенос ничего не отнимает. На негодные данные отвечает null
+function mergeSave(mine, text) {
+  let o;
+  try { o = JSON.parse(text); } catch { return null; }
+  if (!o || typeof o !== 'object' || !/^[0-9a-f]{40}$/.test(o.token)) return null;
+  const up = {}, theirs = o.up || {};
+  for (const [key, costs] of Object.entries(UPGRADES)) {
+    const level = Math.max(count(theirs[key], costs.length), mine.up[key] || 0);
+    if (level) up[key] = level;
+  }
+  const sent = o.sent && /^\d{4}-\d\d-\d\d$/.test(o.sent.day) && count(o.sent.score) ? { day: o.sent.day, score: o.sent.score } : null;
+  return {
+    token: o.token, up, sent,
+    name: typeof o.name === 'string' && /^[A-ZА-ЯЁ0-9 -]{2,14}$/.test(o.name) ? o.name : mine.name,
+    skill: typeof o.skill === 'string' && up[o.skill] ? o.skill : mine.skill,
+    dust: Math.max(mine.dust, count(o.dust)), best: Math.max(mine.best, count(o.best)), far: Math.max(mine.far, count(o.far, 999)),
+  };
+}
+
+return { packSave, mergeSave };
 })();
 const $replay = (() => {
 // Запись партии: какой мир, какие улучшения и куда вели палец на каждом шаге.
 // По ней сервер рекордов сам переигрывает партию и считает очки.
-const { createGame, step, sin, cos, UPGRADES } = $engine;
+const { createGame, step, sin, cos, UPGRADES, SKILLS } = $engine;
 
 // Меняйте номер при любой правке правил в engine.js: старые записи иначе не сойдутся
-const RULES = 3;
+const RULES = 4;
 const ANGLES = 128, POWERS = 7, RUN = 31;
 const MAX_STEPS = 60 * 60 * 60; // час игры
 const VIEW = { minW: 216, minH: 350, max: 2600, changes: 40 };
 
 // Направление округляется до 128 сторон и 7 сил, и по нему же летит сам игрок.
-// Биты: рывок (1), сила (3), сторона (7)
-function encode(ix, iy, dash) {
+// Биты: способность (1), сила (3), сторона (7)
+function encode(ix, iy, act) {
   const power = Math.min(POWERS, Math.round(Math.sqrt(ix * ix + iy * iy) * POWERS));
   const angle = power ? ((Math.round((Math.atan2(iy, ix) / (Math.PI * 2)) * ANGLES) % ANGLES) + ANGLES) % ANGLES : 0;
-  return (dash ? 1024 : 0) | (power << 7) | angle;
+  return (act ? 1024 : 0) | (power << 7) | angle;
 }
 const COS = [], SIN = [];
 for (let i = 0; i < ANGLES; i++) { const a = (i / ANGLES) * Math.PI * 2; COS.push(cos(a)); SIN.push(sin(a)); }
@@ -475,6 +547,8 @@ function replay({ seed, up = {}, view, views = [], log }) {
     if (!Object.prototype.hasOwnProperty.call(UPGRADES, key) || !whole(level, 0, UPGRADES[key].length)) return null;
     clean[key] = level;
   }
+  // В партию берут одну способность, какие бы ни были куплены
+  if (SKILLS.filter((key) => clean[key]).length > 1) return null;
   for (const v of views) if (!Array.isArray(v) || !whole(v[0], 0, MAX_STEPS) || !goodView({ w: v[1], h: v[2] })) return null;
   let runs;
   try { runs = unpack(log); } catch { return null; }
@@ -482,10 +556,10 @@ function replay({ seed, up = {}, view, views = [], log }) {
   const g = createGame({ seed, view: { w: view.w, h: view.h }, up: clean });
   let n = 0, next = 0;
   for (const v of runs) {
-    const [ix, iy, dash] = decode(v >> 5);
+    const [ix, iy, act] = decode(v >> 5);
     for (let i = v & RUN; i > 0 && !g.over; i--, n++) {
       while (next < views.length && views[next][0] <= n) { g.view = { w: views[next][1], h: views[next][2] }; next++; }
-      step(g, ix, iy, dash);
+      step(g, ix, iy, act);
     }
     if (g.over) break;
   }
@@ -531,13 +605,31 @@ const TEXT = {
     share: 'ПОДЕЛИТЬСЯ', copied: 'РЕЗУЛЬТАТ СКОПИРОВАН', copyFail: 'НЕ УДАЛОСЬ СКОПИРОВАТЬ', toMenu: 'В МЕНЮ',
     names: ['АСТЕРОИД', 'БОЛЬШОЙ АСТЕРОИД', 'ЛУНА', 'МАРС', 'ЗЕМЛЯ', 'НЕПТУН', 'ЮПИТЕР', 'СОЛНЦЕ', 'КРАСНЫЙ ГИГАНТ', 'НЕЙТРОННАЯ ЗВЕЗДА', 'ЧЁРНАЯ ДЫРА', 'ГАЛАКТИКА'],
     traits: ['НО ЭТО ТОЛЬКО НАЧАЛО!', 'ТВОЁ ПРИТЯЖЕНИЕ СТАЛО СИЛЬНЕЕ', 'ТЫ СТАЛ БЫСТРЕЕ', 'ВСЁ МЕЛКОЕ ЛЕТИТ К ТЕБЕ', 'ДАЛЬШЕ БЕСКОНЕЧНОСТЬ. ДЕРЖИСЬ!'],
-    dust: '+{0} ПЫЛИ', upgrades: 'УЛУЧШЕНИЯ', poor: 'НЕ ХВАТАЕТ ПЫЛИ', max: 'МАКС', saved: 'ЗАПАСНАЯ ЖИЗНЬ СПАСЛА!',
-    hintDashTouch: 'РЫВОК: КНОПКА СПРАВА ВНИЗУ', hintDashMouse: 'РЫВОК: ПРОБЕЛ ИЛИ КЛИК',
-    upNames: ['ПРИТЯЖЕНИЕ', 'РЫВОК', 'ЛЕЧЕНИЕ', 'ЗАПАСНАЯ ЖИЗНЬ', 'СКОРЫЙ СТАРТ'],
-    upTexts: ['КАМНИ ЛЕТЯТ К ТЕБЕ', 'ПРОЛЕТАЕШЬ СКВОЗЬ', 'НУЖНО МЕНЬШЕ КАМНЕЙ', 'ПЕРЕЖИВЁШЬ ГИБЕЛЬ', 'НАЧИНАЕШЬ КРУПНЕЕ'],
+    dust: '+{0} ПЫЛИ', upgrades: 'УЛУЧШЕНИЯ', poor: 'НЕ ХВАТАЕТ ПЫЛИ', saved: 'ЗАПАСНАЯ ЖИЗНЬ СПАСЛА!',
+    hintSkillTouch: '{0}: КНОПКА СПРАВА ВНИЗУ', hintSkillMouse: '{0}: ПРОБЕЛ ИЛИ КЛИК',
+    openFor: 'ОТКРЫТЬ ЗА {0}', first: 'СНАЧАЛА: {0}', opened: 'ОТКРЫТО', soon: 'СКОРО ПОЯВИТСЯ', take: 'ВЗЯТЬ В ПОЛЁТ', taken: 'ЛЕТИТ С ТОБОЙ', withYou: 'С ТОБОЙ ЛЕТИТ: {0}',
+    branches: ['РОСТ', 'РЫВОК', 'ЖИВУЧЕСТЬ', 'СИЛЫ', 'СОБЫТИЯ'],
+    // Узлы древа: название, потом что даёт каждый уровень
+    nodes: {
+      pull: ['ПРИТЯЖЕНИЕ', 'КАМНИ ЛЕТЯТ К ТЕБЕ ИЗДАЛЕКА', 'ТЯНЕТ ДАЛЬШЕ, ЧЕМ РАНЬШЕ', 'ТЯНЕТ ЕЩЁ ДАЛЬШЕ', 'САМОЕ ДАЛЬНЕЕ ПРИТЯЖЕНИЕ'],
+      start: ['СКОРЫЙ СТАРТ', 'НАЧИНАЕШЬ НА ЭТАП КРУПНЕЕ', 'НАЧИНАЕШЬ СРАЗУ ЛУНОЙ', 'НАЧИНАЕШЬ СРАЗУ МАРСОМ'],
+      dash: ['РЫВОК', 'СПОСОБНОСТЬ: БРОСОК СКВОЗЬ ОПАСНОСТЬ', 'ПЕРЕЗАРЯЖАЕТСЯ БЫСТРЕЕ', 'ПЕРЕЗАРЯЖАЕТСЯ ЕЩЁ БЫСТРЕЕ'],
+      dash2: ['ДВОЙНОЙ РЫВОК', 'ДВА БРОСКА ПОДРЯД'], ram: ['ТАРАН', 'РЫВОК РАЗБИВАЕТ КРАСНУЮ ПЛАНЕТУ'],
+      heal: ['ЛЕЧЕНИЕ', 'ТРЕЩИНА ЗАТЯГИВАЕТСЯ БЫСТРЕЕ', 'ЗАТЯГИВАЕТСЯ ЕЩЁ БЫСТРЕЕ', 'ЗАТЯГИВАЕТСЯ СОВСЕМ БЫСТРО'],
+      life: ['ЗАПАСНАЯ ЖИЗНЬ', 'ПЕРЕЖИВЁШЬ ГИБЕЛЬ', 'ПЕРЕЖИВЁШЬ ГИБЕЛЬ ДВАЖДЫ'],
+      shield: ['ЩИТ', 'СПОСОБНОСТЬ: 3 СЕКУНДЫ КРАСНЫЕ НЕ СТРАШНЫ'], spikes: ['КОЛЮЧИЙ ЩИТ', 'КТО УДАРИЛСЯ О ЩИТ, РАЗБИВАЕТСЯ'],
+      pulse: ['ИМПУЛЬС', 'СПОСОБНОСТЬ: ВСЕ КАМНИ РЯДОМ ЛЕТЯТ К ТЕБЕ', 'ЕЩЁ И ОТТАЛКИВАЕТ КРАСНЫХ'],
+      slow: ['ЗАМЕДЛЕНИЕ', 'СПОСОБНОСТЬ: ВСЁ ВОКРУГ ПОЧТИ ЗАМИРАЕТ', 'ЗАМИРАЕТ НА 5 СЕКУНД'], slot: ['ВТОРОЕ МЕСТО', 'БЕРЁШЬ В ПОЛЁТ ДВЕ СПОСОБНОСТИ'],
+      moon: ['СПУТНИК', 'ЛУНА КРУЖИТ РЯДОМ И СОБИРАЕТ КАМНИ', 'СПУТНИКОВ ДВОЕ'],
+      often: ['ЗВЕЗДОЧЁТ', 'СОБЫТИЯ СЛУЧАЮТСЯ ЧАЩЕ'], tail: ['ЛЕДЯНОЙ ХВОСТ', 'КОМЕТА РОНЯЕТ ЗА СОБОЙ КАМНИ'], pair: ['ПАРА КОМЕТ', 'КОМЕТЫ ПРИЛЕТАЮТ ПО ДВЕ'],
+      rain: ['ЩЕДРЫЙ ДОЖДЬ', 'МЕТЕОРНЫЙ ДОЖДЬ ДЛИТСЯ ДОЛЬШЕ'], hunt: ['ОХОТА НА БОЛИДА', 'РАЗБИТЫЕ ИМ ПЛАНЕТЫ ЩЕДРЕЕ'], gold: ['ЗОЛОТОЙ АСТЕРОИД', 'НОВОЕ СОБЫТИЕ: ДОГОНИ ЕГО!'],
+    },
     scores: 'РЕКОРДЫ', place: 'МЕСТО {0}', today: 'СЕГОДНЯ', always: 'ЗА ВСЁ ВРЕМЯ', loading: 'ЗАГРУЖАЮ...', offline: 'НЕТ СВЯЗИ С ТАБЛИЦЕЙ', nobody: 'ПОКА НИКОГО. БУДЬ ПЕРВЫМ!',
     name: 'ИМЯ: {0}', nameAsk: 'Как вас назвать в таблице?', nameNote: 'Имя увидят все. От 2 до 14 букв или цифр.', nameOk: 'Сохранить', nameNo: 'Отмена', nameBad: 'Такое имя не подойдёт, попробуйте другое', nameNet: 'Нет связи, попробуйте позже',
     oldGame: 'ИГРА ОБНОВИЛАСЬ, ОБНОВИ СТРАНИЦУ', sending: 'ОТПРАВЛЯЮ...', notSent: 'НЕ ОТПРАВЛЕНО', later: 'ОТПРАВЛЮ, КОГДА БУДЕТ СВЯЗЬ', noTicket: 'НЕТ СВЯЗИ: БЕЗ МЕСТА В ТАБЛИЦЕ', nicks: ['КОМЕТА', 'МЕТЕОР', 'ПУЛЬСАР', 'КВАЗАР', 'СПУТНИК', 'ОРБИТА'],
+    move: 'ПЕРЕНЕСТИ ПРОГРЕСС', moved: 'ПРОГРЕСС ПЕРЕНЕСЁН!', moveTitle: 'Перенос на другое устройство', moveShow: 'Показать код',
+    moveHow: 'Откройте это окно на другом устройстве и введите код там. Он сработает один раз в ближайшие 10 минут. Не показывайте его никому.',
+    moveAsk: 'Или введите код с другого устройства', moveNote: 'Переедут пыль, древо, рекорд и имя. Из двух сохранений останется лучшее.', moveGo: 'Забрать', moveClose: 'Закрыть', moveBad: 'Код не подошёл или устарел. Получите новый.', moveNet: 'Нет связи, попробуйте позже',
     shareTitle: 'Космоком',
   },
   en: {
@@ -552,13 +644,30 @@ const TEXT = {
     share: 'SHARE', copied: 'RESULT COPIED', copyFail: 'COULD NOT COPY', toMenu: 'TO MENU',
     names: ['ASTEROID', 'BIG ASTEROID', 'MOON', 'MARS', 'EARTH', 'NEPTUNE', 'JUPITER', 'SUN', 'RED GIANT', 'NEUTRON STAR', 'BLACK HOLE', 'GALAXY'],
     traits: ['BUT THIS IS ONLY THE START!', 'YOUR PULL IS STRONGER', 'YOU ARE FASTER', 'SMALL THINGS FLY TO YOU', 'NOW IT IS ENDLESS. HOLD ON!'],
-    dust: '+{0} DUST', upgrades: 'UPGRADES', poor: 'NOT ENOUGH DUST', max: 'MAX', saved: 'YOUR SPARE LIFE SAVED YOU!',
-    hintDashTouch: 'DASH: BUTTON AT BOTTOM RIGHT', hintDashMouse: 'DASH: SPACE OR CLICK',
-    upNames: ['PULL', 'DASH', 'HEALING', 'SPARE LIFE', 'HEAD START'],
-    upTexts: ['ROCKS FLY TO YOU', 'FLY RIGHT THROUGH', 'FEWER ROCKS NEEDED', 'SURVIVE ONE DEATH', 'START OUT BIGGER'],
+    dust: '+{0} DUST', upgrades: 'UPGRADES', poor: 'NOT ENOUGH DUST', saved: 'YOUR SPARE LIFE SAVED YOU!',
+    hintSkillTouch: '{0}: BUTTON AT BOTTOM RIGHT', hintSkillMouse: '{0}: SPACE OR CLICK',
+    openFor: 'UNLOCK FOR {0}', first: 'FIRST: {0}', opened: 'UNLOCKED', soon: 'COMING SOON', take: 'TAKE IT ALONG', taken: 'FLIES WITH YOU', withYou: 'FLIES WITH YOU: {0}',
+    branches: ['GROWTH', 'DASH', 'SURVIVAL', 'POWERS', 'EVENTS'],
+    nodes: {
+      pull: ['PULL', 'ROCKS FLY TO YOU FROM AFAR', 'PULLS FROM FARTHER AWAY', 'EVEN FARTHER', 'THE FARTHEST PULL'],
+      start: ['HEAD START', 'START ONE STAGE BIGGER', 'START AS THE MOON', 'START AS MARS'],
+      dash: ['DASH', 'ABILITY: LEAP RIGHT THROUGH DANGER', 'RECHARGES FASTER', 'RECHARGES EVEN FASTER'],
+      dash2: ['DOUBLE DASH', 'TWO LEAPS IN A ROW'], ram: ['RAM', 'YOUR DASH SMASHES A RED PLANET'],
+      heal: ['HEALING', 'CRACKS HEAL FASTER', 'HEAL EVEN FASTER', 'HEAL REALLY FAST'],
+      life: ['SPARE LIFE', 'SURVIVE ONE DEATH', 'SURVIVE TWO DEATHS'],
+      shield: ['SHIELD', 'ABILITY: RED ONES CANNOT HURT YOU FOR 3 SECONDS'], spikes: ['SPIKY SHIELD', 'WHOEVER HITS THE SHIELD SHATTERS'],
+      pulse: ['PULSE', 'ABILITY: ALL ROCKS NEARBY FLY TO YOU', 'ALSO PUSHES RED ONES AWAY'],
+      slow: ['SLOW MOTION', 'ABILITY: EVERYTHING AROUND NEARLY STOPS', 'LASTS 5 SECONDS'], slot: ['SECOND SLOT', 'TAKE TWO ABILITIES ALONG'],
+      moon: ['MOON', 'A LITTLE MOON COLLECTS ROCKS FOR YOU', 'TWO MOONS'],
+      often: ['STARGAZER', 'EVENTS HAPPEN MORE OFTEN'], tail: ['ICY TAIL', 'COMETS DROP ROCKS BEHIND'], pair: ['TWIN COMETS', 'COMETS COME IN PAIRS'],
+      rain: ['RICH SHOWER', 'METEOR SHOWERS LAST LONGER'], hunt: ['FIREBALL HUNT', 'PLANETS IT BREAKS GIVE MORE ROCKS'], gold: ['GOLDEN ASTEROID', 'NEW EVENT: CATCH IT!'],
+    },
     scores: 'SCORES', place: 'PLACE {0}', today: 'TODAY', always: 'ALL TIME', loading: 'LOADING...', offline: 'NO CONNECTION TO SCORES', nobody: 'NOBODY YET. BE THE FIRST!',
     name: 'NAME: {0}', nameAsk: 'What should we call you?', nameNote: 'Everyone will see it. 2 to 14 letters or digits.', nameOk: 'Save', nameNo: 'Cancel', nameBad: 'This name will not work, try another', nameNet: 'No connection, try again later',
     oldGame: 'GAME UPDATED. RELOAD THE PAGE', sending: 'SENDING...', notSent: 'NOT SENT', later: 'WILL SEND WHEN ONLINE', noTicket: 'OFFLINE: NO PLACE IN SCORES', nicks: ['COMET', 'METEOR', 'PULSAR', 'QUASAR', 'ORBITER', 'NOVA'],
+    move: 'MOVE PROGRESS', moved: 'PROGRESS MOVED!', moveTitle: 'Move to another device', moveShow: 'Show code',
+    moveHow: 'Open this window on the other device and enter the code there. It works once within 10 minutes. Do not show it to anyone.',
+    moveAsk: 'Or enter a code from another device', moveNote: 'Dust, upgrades, best score and name will move. The better of the two saves is kept.', moveGo: 'Get it', moveClose: 'Close', moveBad: 'Wrong or expired code. Get a new one.', moveNet: 'No connection, try again later',
     shareTitle: 'Rockball',
   },
 };
@@ -827,6 +936,130 @@ function rock(r, variant, rot, flat = null) {
 
 return { ROCK_FRAMES, ROCK_COLOR, rock };
 })();
+const $tree = (() => {
+// Древо улучшений: узлы и рисунок галактики, в центре которой астероид игрока.
+const { UPGRADES } = $engine;
+const { drawText, textWidth } = $font;
+const { rock } = $rocks;
+
+const TAU = Math.PI * 2, BG = '#070816', NIGHT = '#0a0c22';
+const BRANCH = ['#6dff9c', '#7fe3ff', '#ff7d95', '#b99aff', '#ffd24a']; // рост, рывок, живучесть, силы, события
+const SPAN = 178;          // древо умещается в круг такого радиуса
+// ключ, ветка, шаг от центра, сдвиг вбок, что улучшает, уровень, из каких узлов растёт, 1 - способность.
+// Чего нет в UPGRADES, того ещё нет и в игре: такой узел виден, но не продаётся
+const NODES = [
+  ['p1', 0, 1, 0, 'pull', 1, []], ['p2', 0, 2, -0.55, 'pull', 2, ['p1']], ['p3', 0, 3, -0.55, 'pull', 3, ['p2']], ['p4', 0, 4, -0.55, 'pull', 4, ['p3']], ['s1', 0, 2, 0.55, 'start', 1, ['p1']], ['s2', 0, 3, 0.55, 'start', 2, ['s1']], ['s3', 0, 4, 0.55, 'start', 3, ['s2']],
+  ['d1', 1, 1, 0, 'dash', 1, [], 1], ['d2', 1, 2, 0, 'dash', 2, ['d1']], ['d3', 1, 3, -0.55, 'dash', 3, ['d2']], ['d4', 1, 4, -0.55, 'dash2', 1, ['d3']], ['d5', 1, 3, 0.55, 'ram', 1, ['d2']],
+  ['h1', 2, 1, 0, 'heal', 1, []], ['h2', 2, 2, -0.55, 'heal', 2, ['h1']], ['h3', 2, 3, 0, 'heal', 3, ['h2']], ['l1', 2, 2, 0.75, 'life', 1, ['h1']], ['l2', 2, 3, 1, 'life', 2, ['l1']], ['b1', 2, 3, -1, 'shield', 1, ['h2'], 1], ['b2', 2, 4, -0.8, 'spikes', 1, ['b1']],
+  ['i1', 3, 1, 0, 'pulse', 1, [], 1], ['i2', 3, 2, 0, 'pulse', 2, ['i1']], ['t1', 3, 2, -1.05, 'slow', 1, ['i1'], 1], ['t2', 3, 3, -1, 'slow', 2, ['t1']], ['w1', 3, 4, -0.4, 'slot', 1, ['t2', 'i2']], ['m1', 3, 2, 1.05, 'moon', 1, ['i1']], ['m2', 3, 3, 1, 'moon', 2, ['m1']],
+  ['e1', 4, 1, 0, 'often', 1, []], ['e2', 4, 2, -0.6, 'tail', 1, ['e1']], ['e3', 4, 3, -0.6, 'pair', 1, ['e2']], ['e4', 4, 2, 0.6, 'rain', 1, ['e1']], ['e5', 4, 3, 0.6, 'hunt', 1, ['e4']], ['e6', 4, 4, 0, 'gold', 1, ['e3', 'e5']],
+].map(([key, branch, depth, lane, up, level, from, skill]) => ({ key, branch, depth, lane, up, level, from, skill: !!skill, price: UPGRADES[up]?.[level - 1] }));
+const nodeOf = Object.fromEntries(NODES.map((n) => [n.key, n]));
+const maxOf = (up) => Math.max(...NODES.filter((n) => n.up === up).map((n) => n.level));
+const isOpen = (up, n) => (up[n.up] ?? 0) >= n.level;
+const isNear = (up, n) => n.price !== undefined && !isOpen(up, n) && (!n.from.length || n.from.some((key) => isOpen(up, nodeOf[key])));
+const ICONS = {
+  dust: ['....a....', '....a....', '...aba...', '.aabbbaa.', 'aabbbbbaa', '.aabbbaa.', '...aba...', '....a....', '....a....'],
+  pull: ['aa.....aa', 'aa.....aa', 'bb.....bb', 'aa.....aa', 'aa.....aa', 'aaa...aaa', '.aaaaaaa.', '..aaaaa..', '.........'],
+  start: ['....a....', '...aaa...', '..aaaaa..', '.aaaaaaa.', '...aaa...', '...aaa...', '...bbb...', '.........', '...bbb...'],
+  dash: ['a...a....', 'aa..aa...', '.aa..aa..', '..aa..aa.', '...aa..aa', '..aa..aa.', '.aa..aa..', 'aa..aa...', 'a...a....'],
+  dash2: ['a..a..b..', 'aa.aa.bb.', '.aa.aa.bb', '..aa.aa.b', '...aa.aa.', '..aa.aa.b', '.aa.aa.bb', 'aa.aa.bb.', 'a..a..b..'],
+  ram: ['.....b..b', 'a.....b..', 'aa...aa.b', '.aaaaaaa.', 'aaaaaaaab', '.aaaaaaa.', 'aa...aa.b', 'a.....b..', '.....b..b'],
+  heal: ['.........', '...aaa...', '...aba...', '.aaabaaa.', '.abbbbba.', '.aaabaaa.', '...aba...', '...aaa...', '.........'],
+  life: ['.........', '.aa...aa.', 'abba.aaaa', 'abaaaaaaa', 'aaaaaaaaa', '.aaaaaaa.', '..aaaaa..', '...aaa...', '....a....'],
+  shield: ['aa..a..aa', 'aaaaaaaaa', 'a...b...a', 'a...b...a', 'a.bbbbb.a', 'a...b...a', '.a..b..a.', '..a...a..', '...aaa...'],
+  spikes: ['a...a...a', '.a..a..a.', '..aaaaa..', '..abbaa..', 'aaabaaaaa', '..aaaaa..', '..aaaaa..', '.a..a..a.', 'a...a...a'],
+  pulse: ['..aaaaa..', '.a.....a.', 'a..aaa..a', 'a.a...a.a', 'a.a.b.a.a', 'a.a...a.a', 'a..aaa..a', '.a.....a.', '..aaaaa..'],
+  slow: ['aaaaaaaaa', '.a.....a.', '.abbbbba.', '..abbba..', '...aba...', '..a.b.a..', '.a..b..a.', '.abbbbba.', 'aaaaaaaaa'],
+  slot: ['aaaa.....', 'a..a.....', 'a..a..b..', 'aaaa..b..', '....bbbbb', 'aaaa..b..', 'a..a..b..', 'a..a.....', 'aaaa.....'],
+  moon: ['......bb.', '......bb.', '..aaa....', '.aaaaa...', '.aaaaa..a', '.aaaaa..a', '..aaa..a.', '......a..', '..aaaa...'],
+  often: ['....b....', '....b....', '...aba...', '..aabaa..', 'bbbbbbbbb', '..aabaa..', '...aba...', '....b....', '....b....'],
+  tail: ['.......bb', '......bbb', '..a..abb.', '....aaa..', '.a.aaa...', '..aaa..a.', 'a..a.....', '.a...a...', 'a..a.....'],
+  pair: ['....bb...', '...abb...', '..aa.....', '.a.....bb', 'a.....abb', '.....aa..', '....a....', '...a.....', '.........'],
+  rain: ['..a...a..', '.a...a...', 'b...b...a', '..a....a.', '.a..a.b..', 'b..a.....', '..b...a..', '.....a...', '....b....'],
+  hunt: ['....a....', '..aaaaa..', '.a..a..a.', '.a.....a.', 'aaa.b.aaa', '.a.....a.', '.a..a..a.', '..aaaaa..', '....a....'],
+  gold: ['...aaa...', '.aabbaaa.', '.abbaaaa.', 'aabaaa.aa', 'aaaaaaaaa', 'aa.aaaaaa', '.aaaa.aa.', '.aaaaaaa.', '...aaa...'],
+};
+
+const mix = (hex, to, k) => '#' + [1, 3, 5].map((i) => Math.round(parseInt(hex.slice(i, i + 2), 16) * (1 - k) + parseInt(to.slice(i, i + 2), 16) * k).toString(16).padStart(2, '0')).join('');
+const noise = (n) => { const v = Math.sin(n * 12.9898 + 4.1) * 43758.5453; return v - Math.floor(v); };
+const ringOf = (depth) => 10 + depth * 38, base = (b) => -Math.PI / 2 + (b * TAU) / 5, TWIST = 0.42;
+const polar = (r, a) => [Math.cos(a) * r, Math.sin(a) * r];
+// Рукав закручен: чем дальше узел, тем сильнее он повёрнут
+const placeOf = (n) => { const r = ringOf(n.depth); return polar(r, base(n.branch) + (n.depth - 1) * TWIST + (n.lane * 31) / r); };
+const radiusOfNode = (n) => (n.skill ? 12 : 9);
+
+function rect(ctx, x, y, w, h, c) { ctx.fillStyle = c; ctx.fillRect(Math.round(x), Math.round(y), w, h); }
+function disc(ctx, x, y, r, c) {
+  ctx.fillStyle = c; x = Math.round(x); y = Math.round(y);
+  for (let j = -r; j <= r; j++) { const w = Math.floor(Math.sqrt(r * r + r * 0.8 - j * j)); ctx.fillRect(x - w, y + j, w * 2 + 1, 1); }
+}
+// Дорожка между узлами огибает центр
+function pathOf(a, b, curved) {
+  const out = [], len = Math.max(1, Math.round(Math.hypot(b[0] - a[0], b[1] - a[1]))), r1 = Math.hypot(...a), r2 = Math.hypot(...b), a1 = Math.atan2(a[1], a[0]);
+  let turn = Math.atan2(b[1], b[0]) - a1;
+  if (turn > Math.PI) turn -= TAU;
+  if (turn < -Math.PI) turn += TAU;
+  for (let i = 0; i <= len; i++) { const k = i / len; out.push(curved ? polar(r1 + (r2 - r1) * k, a1 + turn * k) : [b[0] * k, b[1] * k]); }
+  return out;
+}
+const LINKS = NODES.flatMap((n) => (n.from.length ? n.from : [null]).map((key) => ({ n, key, path: pathOf(key ? placeOf(nodeOf[key]) : [0, 0], placeOf(n), !!key) })));
+
+// Звёздная пыль рукавов не меняется, поэтому рисуется один раз
+let dust = null;
+function dustImage() {
+  dust = document.createElement('canvas'); dust.width = dust.height = 420;
+  const c = dust.getContext('2d'); c.translate(210, 210);
+  for (let b = 0; b < 5; b++) for (let i = 0; i < 900; i++) {
+    const k = noise(i * 3 + b), r = 22 + k * 158, q = noise(i * 7 + b * 5 + 1) - 0.5, [x, y] = polar(r, base(b) + ((r - 48) / 38) * TWIST + q * Math.abs(q) * 2 * (0.95 - k * 0.3)), size = i % 11 ? 1 : 2;
+    rect(c, x, y, size, size, mix(BRANCH[b], BG, Math.min(0.88, 0.5 + Math.abs(q) * 0.6 + k * 0.1)));
+  }
+  return dust;
+}
+
+// Рисует древо вокруг точки (0, 0). chosen - выбранный узел, active - способность, которую берут в партию
+function drawTree(ctx, { now, still, up, dust: money, chosen, active, names }) {
+  ctx.drawImage(dust ?? dustImage(), -210, -210);
+  for (const { n, key, path } of LINKS) {
+    const col = BRANCH[n.branch], from = !key || isOpen(up, nodeOf[key]), lit = isOpen(up, n) && from, size = lit ? 2 : 1;
+    ctx.fillStyle = lit ? mix(col, BG, 0.25) : from && isNear(up, n) ? mix(col, BG, 0.5) : '#252d5c';
+    for (let i = 0; i < path.length; i += lit ? 1 : 3) ctx.fillRect(Math.round(path[i][0]) - (lit ? 1 : 0), Math.round(path[i][1]) - (lit ? 1 : 0), size, size);
+    // По открытым дорожкам от астероида бежит искра
+    if (lit && !still) { const p = path[Math.floor(((now / 1400 + n.depth * 0.25 + n.branch * 0.37) % 1) * path.length)]; rect(ctx, p[0] - 1, p[1] - 1, 2, 2, '#ffffff'); }
+  }
+  const spin = still ? 0.4 : now / 3200;
+  for (let i = 0; i < 120; i++) { const [x, y] = polar(18 + ((i * 37) % 17), i * 2.4 + spin * 0.4); rect(ctx, x, y, 1, 1, i % 3 ? '#5a6bb8' : '#cfe0ff'); }
+  for (const img of [rock(19, 1, spin, '#dff6ff'), rock(17, 1, spin)]) ctx.drawImage(img, Math.round(-img.width / 2), Math.round(-img.height / 2));
+  names.forEach((name, b) => {
+    const [x, y] = polar(SPAN, base(b) + 4 * TWIST), most = SPAN - 2 - textWidth(name) / 2;
+    drawText(ctx, name, Math.max(-most, Math.min(most, x)), y - 3, mix(BRANCH[b], BG, 0.1), { align: 'center' });
+  });
+  for (const n of NODES) drawNode(ctx, n, { now, still, open: isOpen(up, n), near: isNear(up, n), rich: n.price <= money, on: n.key === chosen, active: n.skill && n.up === active });
+}
+
+function drawNode(ctx, n, { now, still, open, near, rich, on, active }) {
+  const [x, y] = placeOf(n), col = BRANCH[n.branch], R = radiusOfNode(n);
+  // Мигает то, на что уже хватает пыли
+  const pulse = near && rich && !still ? 0.5 + 0.5 * Math.sin(now / 260 + n.depth) : 0;
+  const edge = open ? col : near ? mix(rich ? mix(col, '#ffffff', 0.25) : mix(col, BG, 0.3), '#ffffff', pulse * 0.6) : mix(col, BG, 0.72);
+  const fill = open ? mix(col, NIGHT, 0.68) : near ? '#1a1f49' : '#0f1230';
+  if (open || near) for (let i = 0; i < 26; i++) { const [a, b] = polar(R + 2 + (i % 5) * 1.6, i * 2.4 + n.depth); rect(ctx, x + a, y + b, 1, 1, mix(col, BG, 0.35 + (i % 5) * 0.12 + (near ? 0.15 : 0))); }
+  if (on) disc(ctx, x, y, R + 2, '#ffffff');
+  disc(ctx, x, y, R + 1, on ? BG : edge); disc(ctx, x, y, R, fill);
+  if (n.skill) { disc(ctx, x, y, R - 1, edge); disc(ctx, x, y, R - 2, fill); }
+  const ink = open ? mix(col, '#ffffff', 0.35) : near ? mix(col, BG, 0.15) : mix(col, BG, 0.62), ink2 = open ? '#ffffff' : near ? '#dfe6ff' : mix(col, BG, 0.5);
+  drawIcon(ctx, n.up, Math.round(x) - 4, Math.round(y) - 4, 1, [ink, ink2]);
+  const many = maxOf(n.up);
+  if (many > 1) for (let i = 0; i < n.level; i++) rect(ctx, x - (n.level * 3 - 1) / 2 + i * 3, y + R + 4, 2, 2, open ? col : mix(col, BG, near ? 0.35 : 0.65));
+  // Флажок у способности, которую берут с собой
+  if (active) { rect(ctx, x + 6, y - R - 3, 7, 7, BG); rect(ctx, x + 7, y - R - 2, 5, 5, '#6dff9c'); }
+}
+function drawIcon(ctx, name, x, y, k, inks) {
+  ICONS[name].forEach((row, j) => { for (let i = 0; i < row.length; i++) if (row[i] !== '.') rect(ctx, x + i * k, y + j * k, k, k, inks[row[i] === 'a' ? 0 : 1]); });
+}
+
+return { BRANCH, SPAN, NODES, nodeOf, maxOf, isOpen, isNear, ICONS, placeOf, radiusOfNode, drawTree, drawIcon };
+})();
 const $audio = (() => {
 // Короткие синтезированные звуки. Контекст создаётся после первого касания.
 let ac = null, muted = false;
@@ -861,6 +1094,9 @@ const sfx = {
   eat: (k) => { tone(note(Math.round(k * 12)), 0.1, { vol: 0.11 }); tone(110, 0.05, { to: 60, vol: 0.08 }); },
   crash: () => { tone(180, 0.35, { to: 35, type: 'sawtooth', vol: 0.13 }); tone(900, 0.18, { to: 120, type: 'square', vol: 0.04 }); },
   dash: () => tone(240, 0.22, { to: 900, type: 'sawtooth', vol: 0.04 }),
+  pulse: () => [9, 7, 5, 4, 2].forEach((n, i) => tone(note(n), 0.16, { delay: i * 0.05, vol: 0.07 })),
+  shield: () => { tone(note(5), 0.4, { to: note(10), vol: 0.08 }); tone(note(7), 0.4, { to: note(12), delay: 0.05, vol: 0.05 }); },
+  block: () => tone(620, 0.12, { to: 310, type: 'square', vol: 0.04 }),
   buy: () => [2, 5, 9].forEach((n, i) => tone(note(n + 3), 0.18, { delay: i * 0.06, vol: 0.09 })),
   clash: (dead) => { tone(dead ? 130 : 200, dead ? 0.3 : 0.12, { to: 45, type: 'sawtooth', vol: dead ? 0.05 : 0.025 }); },
   smash: () => { tone(320, 0.16, { to: 70, type: 'square', vol: 0.05 }); tone(150, 0.22, { to: 50, vol: 0.12 }); },
@@ -938,17 +1174,19 @@ function makeMusic(ac, out = ac.destination, name = 'pixel', base = '') {
 return { TRACKS, CREDIT, fileOf, lengthOf, moodOf, makeMusic };
 })();
 const $main = (() => {
-const { STAGES, SUN, UPGRADES, needOf, radiusOf, bolideTier, COMET_DUST, LANE_TIME, STEP, canDash, dashPart, healNeed, createGame, step, isDanger, bulk, zoomOf } = $engine;
+const { STAGES, SUN, SKILLS, needOf, radiusOf, bolideTier, COMET_DUST, LANE_TIME, STEP, canUse, readyPart, skillOf, SHIELD_TIME, healNeed, createGame, step, isDanger, bulk, zoomOf } = $engine;
 const { RULES, VIEW, encode, decode, newTape, tapeStep, pack } = $replay;
+const { packSave, mergeSave } = $save;
 const { API, ask, newToken } = $net;
 const { TEXT } = $i18n;
-const { drawText, textWidth } = $font;
+const { drawText, textWidth, wrapText } = $font;
 const { planet, silhouette, FRAMES, FOE_GALAXY } = $planets;
 const { rock, ROCK_COLOR } = $rocks;
+const { NODES, BRANCH, SPAN, nodeOf, maxOf, isOpen, isNear, placeOf, radiusOfNode, drawTree, drawIcon } = $tree;
 const { sfx, setMuted, unlockAudio, context, quiet } = $audio;
 const { makeMusic, CREDIT } = $music;
 
-const MIN_W = 216, MIN_H = 350, TAU = Math.PI * 2;
+const VIOLET = '#b99aff', MIN_W = 216, MIN_H = 350, TAU = Math.PI * 2;
 const C = {
   bg: '#070816', panel: '#14183a', panel2: '#1e2450', line: '#323c78', dim: '#7682c4', text: '#e2e8ff',
   gold: '#ffd24a', red: '#ff4d6a', green: '#6dff9c', cyan: '#7fe3ff', black: '#03040b', go: '#1f7a56',
@@ -966,15 +1204,18 @@ const foodLook = (stage, variant) => (stage < SUN ? null : stage < 10 ? [1, 3, 4
 
 // ---------- сохранения ----------
 
+// Проба на своём компьютере: по адресу с #test много пыли и отдельное сохранение
+const TEST = location.hash === '#test' && location.hostname === 'localhost', SAVE = TEST ? 'kom-test.' : 'kom.';
 const store = {
-  get(key, fallback) { try { return JSON.parse(localStorage.getItem('kom.' + key)) ?? fallback; } catch { return fallback; } },
-  set(key, value) { try { localStorage.setItem('kom.' + key, JSON.stringify(value)); } catch { /* приватный режим */ } },
+  get(key, fallback) { try { return JSON.parse(localStorage.getItem(SAVE + key)) ?? fallback; } catch { return fallback; } },
+  set(key, value) { try { localStorage.setItem(SAVE + key, JSON.stringify(value)); } catch { /* приватный режим */ } },
 };
 const meta = Object.assign({
-  lang: (navigator.language || 'en').toLowerCase().startsWith('ru') ? 'ru' : 'en', mute: false, best: 0, far: 0, dust: 0, up: {}, seenDash: false, seenRed: false, seenNew: false,
+  lang: (navigator.language || 'en').toLowerCase().startsWith('ru') ? 'ru' : 'en', mute: false, best: 0, far: 0, dust: TEST ? 30000 : 0, up: {}, skill: '', seenSkills: {}, seenRed: false, seenNew: false,
   token: '', name: '', sent: null,
 }, store.get('meta', {}));
 const saveMeta = () => store.set('meta', meta);
+if (meta.seenDash) meta.seenSkills.dash = true; // так подсказка про рывок хранилась до версии 0.9
 setMuted(meta.mute);
 meta.music ??= !meta.mute; // кто раньше выключил звук, тому и музыка не нужна
 let T = TEXT[meta.lang];
@@ -1012,7 +1253,7 @@ function syncView() {
 
 let game = null, tape = null, sent = true, screen = 'menu', paused = false, zoom = 1, big = 1, cam = { x: 0, y: 0 }, drift = { x: 0, y: 0 }, acc = 0, now = 0;
 let hot = [], press = null, stick = null, floats = [], sparks = [], ghosts = [], rings = [], shake = 0, freeze = 0, flash = 0;
-let banner = null, toast = null, endAt = 0, record = false, shown = 0, moved = 0, mouse = null, touchMode = matchMedia('(pointer: coarse)').matches, popScale = 0, wantDash = false, banked = 0;
+let banner = null, toast = null, endAt = 0, record = false, shown = 0, moved = 0, mouse = null, touchMode = matchMedia('(pointer: coarse)').matches, popScale = 0, wantAct = false, banked = 0;
 let ticket = null, ticketAt = 0, asking = false, result = null, tab = 'day', lists = {}, sending = '', outdated = false, music = null;
 const pointer = { x: -99, y: -99 }, keys = new Set();
 addEventListener('resize', resize);
@@ -1022,14 +1263,16 @@ const clearFx = () => { floats = []; sparks = []; ghosts = []; rings = []; shake
 function start() {
   // Мир для таблицы рекордов выдаёт сервер. Без связи играем в свой, просто без места в таблице
   const seed = ticket ?? Date.now().toString(36) + Math.random().toString(36).slice(2, 8), view = viewNow();
-  game = createGame({ seed, view, up: meta.up }); tape = newTape(seed, view, meta.up);
+  const up = upForRun();
+  game = createGame({ seed, view, up }); tape = newTape(seed, view, up);
   const offline = !ticket;
   sent = offline; sending = API && offline ? 'fail' : ''; result = null; ticket = null; takeTicket();
   clearFx();
   if (API && offline) banner = { text: T.noTicket, color: C.dim, until: now + 3000 };
-  zoom = zoomOf(game.stage); big = 1; wantDash = false; banked = 0; cam = { x: 0, y: 0 }; acc = 0; shown = 0; moved = 0; paused = false; endAt = 0; record = false; mouse = null;
+  zoom = zoomOf(game.stage); big = 1; wantAct = false; banked = 0; cam = { x: 0, y: 0 }; acc = 0; shown = 0; moved = 0; paused = false; endAt = 0; record = false; mouse = null;
   screen = 'play';
-  if (game.up.dash && !meta.seenDash) { meta.seenDash = true; saveMeta(); banner = { text: touchMode ? T.hintDashTouch : T.hintDashMouse, color: C.cyan, until: now + 4000 }; }
+  const skill = skillOf(game);
+  if (skill && !meta.seenSkills[skill]) { meta.seenSkills[skill] = true; saveMeta(); banner = { text: t(touchMode ? 'hintSkillTouch' : 'hintSkillMouse', T.nodes[skill][0]), color: C.cyan, until: now + 4000 }; }
 }
 function toMenu() { keepRecord(); sendRun(); screen = 'menu'; paused = false; clearFx(); freshen(); }
 
@@ -1095,6 +1338,13 @@ function react(events) {
       ghosts.push({ mode: 'in', stage: game.stage, dx: e.x - game.x, dy: e.y - game.y, r: e.thing.r, s: e.thing, life: 1 });
     } else if (e.type === 'dash') {
       sfx.dash(); burst(x, y, [C.cyan, '#ffffff'], 18, 70, 0.45);
+    } else if (e.type === 'pulse') {
+      // Круги сходятся к игроку: видно, что камни летят сюда
+      sfx.pulse(); for (let i = 0; i < 3; i++) rings.push({ r: 120 - i * 22, to: 12, life: 1.1 + i * 0.25, color: VIOLET });
+    } else if (e.type === 'shield') {
+      sfx.shield(); rings.push({ r: 8, to: 44, life: 0.9, color: C.cyan });
+    } else if (e.type === 'block') {
+      sfx.block(); burst(x, y, [C.cyan, '#ffffff'], 10, 70, 0.4);
     } else if (e.type === 'event') {
       ({ shower: sfx.shower, comet: sfx.spot, bolide: sfx.alarm })[e.kind]();
       banner = { text: T[e.kind], color: { shower: C.gold, comet: C.cyan, bolide: C.red }[e.kind], until: now + 2600 };
@@ -1109,7 +1359,8 @@ function react(events) {
       sfx.heal(); banner = { text: T.saved, color: C.green, until: now + 2600 };
       rings.push({ r: 8, to: 70, life: 1.3, color: C.green });
     } else if (e.type === 'smash') {
-      sfx.smash(); if (!reduced) shake = Math.max(shake, 3);
+      sfx.smash(); if (!reduced) shake = Math.max(shake, e.ram ? 7 : 3);
+      if (e.ram) { burst(x, y, [C.red, C.gold, '#ffffff'], 40, 150, 0.8); rings.push({ r: 6, to: 60, life: 1, color: C.cyan }); }
       burst(x, y, [tintOf(e.tier), '#ffffff'], 22, 90, 0.5);
       rings.push({ r: 4, to: 26, life: 0.7, color: tintOf(e.tier) });
     } else if (e.type === 'clash') {
@@ -1176,8 +1427,8 @@ function update(dt) {
     if (game.over) continue;
     syncView();
     // Игрок летит ровно по тому направлению, которое попало в запись
-    const code = encode(ix, iy, wantDash), events = step(game, ...decode(code));
-    tapeStep(tape, code); wantDash = false;
+    const code = encode(ix, iy, wantAct), events = step(game, ...decode(code));
+    tapeStep(tape, code); wantAct = false;
     moved += Math.hypot(ix, iy) * STEP;
     if (events.length) react(events);
   }
@@ -1209,6 +1460,7 @@ function drawWorld(dt) {
     const grow = Math.min(1, (game.time - e.born) / 0.4 + 0.05, e.life ? e.life + 0.1 : 1) * k;
     if (e.kind === 'comet') { drawComet(e, x, y, size(e.r)); continue; }
     if (e.meteor || e.bolide) drawTrail(e, x, y, r);
+    if (e.call) drawCall(e, x, y);
     if (danger) {
       red = true;
       if (Math.hypot(x - CX, y - VH / 2) < 100) nearRed = true;
@@ -1241,6 +1493,12 @@ function drawTrail(e, x, y, r) {
     ctx.globalAlpha = k * 0.8;
     rect(x + dx * d - dy * side - w / 2, y + dy * d + dx * side - w / 2, w, w, k > 0.7 ? '#ffe9a8' : k > 0.4 ? C.gold : '#e0662a');
   }
+  ctx.globalAlpha = 1;
+}
+// Позванный импульсом камень тянет за собой лиловую нитку
+function drawCall(e, x, y) {
+  const v = Math.hypot(e.vx, e.vy) || 1;
+  for (let i = 1; i < 6; i++) { ctx.globalAlpha = 0.9 - i * 0.15; rect(x - (e.vx / v) * i * 5 - 1, y - (e.vy / v) * i * 5 - 1, 2, 2, VIOLET); }
   ctx.globalAlpha = 1;
 }
 function drawComet(e, x, y, r) {
@@ -1297,7 +1555,14 @@ function drawCrack(x, y, r, rot, one, two) {
 function drawPlayer(ahead, k, size) {
   const [x, y] = toScreen(game.x + game.vx * ahead, game.y + game.vy * ahead);
   popScale = Math.max(0, popScale - 0.08);
-  if (game.safe > 0) {
+  if (game.shield > 0) {
+    // Купленный щит - сплошной пузырь, который мигает перед тем, как лопнуть
+    const r = Math.round(bulk(game) * zoom * big + 9);
+    if (game.shield > 0.7 || Math.floor(now / 80) % 2) {
+      ctx.globalAlpha = 0.28; sprite(silhouette(r, C.cyan), x, y); ctx.globalAlpha = 1;
+      dots(x, y, r, Math.round(r * 3.2), C.cyan, 0, 2); dots(x, y, r + 3, 10, '#ffffff', now / 400, 2);
+    }
+  } else if (game.safe > 0) {
     // Щит виден, пока игрока нельзя ударить
     const r = bulk(game) * zoom * big + 7;
     if (game.safe > 0.5 || Math.floor(now / 90) % 2) dots(x, y, r, 26, C.cyan, now / 500, 2);
@@ -1342,7 +1607,7 @@ function drawHud() {
   }
   // Запасные жизни под счётом
   for (let i = 0; i < game.lives; i++) icon('life', 6 + i * 12, y + 44);
-  if (game.up.dash) drawDash();
+  if (skillOf(game)) drawSkill();
   if (stick && !paused) {
     const dx = pointer.x - stick.x, dy = pointer.y - stick.y, l = Math.hypot(dx, dy) || 1, m = Math.min(l, 26);
     ctx.globalAlpha = 0.5;
@@ -1352,14 +1617,14 @@ function drawHud() {
   }
 }
 
-// Кнопка рывка: круг заполняется, пока рывок восстанавливается
-const dashSpot = () => ({ x: VW - 32, y: VH - 44, r: 22 });
-function drawDash() {
-  const { x, y, r } = dashSpot(), part = dashPart(game), ready = canDash(game);
-  ctx.globalAlpha = ready ? 0.9 : 0.5;
+// Кнопка способности: круг заполняется, пока она восстанавливается
+const skillSpot = () => ({ x: VW - 32, y: VH - 44, r: 22 });
+function drawSkill() {
+  const { x, y, r } = skillSpot(), skill = skillOf(game), on = skill === 'shield' && game.shield > 0, ready = canUse(game);
+  ctx.globalAlpha = ready || on ? 0.9 : 0.5;
   sprite(silhouette(r, C.panel2), x, y);
-  dots(x, y, r, Math.round(44 * part), ready ? C.cyan : C.dim, -Math.PI / 2, 2);
-  icon('dash', x - 9, y - 9, 2, ready ? null : C.dim);
+  dots(x, y, r, Math.round(44 * (on ? game.shield / SHIELD_TIME : readyPart(game))), on ? '#ffffff' : ready ? INKS[skill][0] : C.dim, -Math.PI / 2, 2);
+  icon(skill, x - 9, y - 9, 2, ready || on ? null : C.dim);
   ctx.globalAlpha = 1;
 }
 
@@ -1406,7 +1671,7 @@ function drawEnd() {
   text(gain, CX + 6, y + 199, C.cyan, { align: 'center' });
   icon('dust', CX - gw / 2 - 7, y + 198);
   drawStageRow(y + 216, game.stage);
-  button(CX - 80, y + 228, 160, 32, T.again, start, { color: C.go, primary: true, scale: 2 });
+  playRow(y + 228, 32, T.again);
   twoButtons(y + 266);
   button(CX - 80, y + 294, 77, 20, T.share, share, { color: '#6b4a12', ink: C.gold });
   button(CX + 3, y + 294, 77, 20, T.toMenu, toMenu);
@@ -1423,7 +1688,7 @@ function drawMenu() {
     if (i < 16) sprite(rock(5 + (i * 3) % 4, i % 5, a + spin), CX + Math.cos(a) * d, cy + Math.sin(a) * d * 0.8);
   }
   drawBody(1, CX, cy, 17 + Math.min(16, n), { rot: spin, rim: '#dff6ff' });
-  button(CX - 80, y + 184, 160, 34, T.play, start, { color: C.go, primary: true, scale: 2 });
+  playRow(y + 184, 34, T.play);
   twoButtons(y + 224);
   // До Солнца этапы видны сразу, а дальше открываются по мере рекордов
   drawStageRow(y + 263, Math.max(SUN, meta.far));
@@ -1435,28 +1700,38 @@ function drawMenu() {
     meta.lang = meta.lang === 'ru' ? 'en' : 'ru'; T = TEXT[meta.lang]; document.documentElement.lang = meta.lang; saveMeta();
   }, { color: C.panel });
   soundButtons(CX - 45, y + 310, 73, 3);
+  if (API) button(CX - 104, y + 331, 208, 17, T.move, moveProgress, { color: C.panel, ink: C.cyan });
 }
 
 // ---------- улучшения ----------
 
-const ICONS = {
-  dust: ['....a....', '....a....', '...aba...', '.aabbbaa.', 'aabbbbbaa', '.aabbbaa.', '...aba...', '....a....', '....a....'],
-  pull: ['cc.....cc', 'cc.....cc', 'aa.....aa', 'aa.....aa', 'aa.....aa', 'aaa...aaa', '.aaaaaaa.', '..aaaaa..', '.........'],
-  dash: ['a...a....', 'aa..aa...', '.aa..aa..', '..aa..aa.', '...aa..aa', '..aa..aa.', '.aa..aa..', 'aa..aa...', 'a...a....'],
-  heal: ['.........', '...aaa...', '...aba...', '.aaabaaa.', '.abbbbba.', '.aaabaaa.', '...aba...', '...aaa...', '.........'],
-  life: ['.........', '.aa...aa.', 'abba.aaaa', 'abaaaaaaa', 'aaaaaaaaa', '.aaaaaaa.', '..aaaaa..', '...aaa...', '....a....'],
-  start: ['....a....', '...aaa...', '..aaaaa..', '.aaaaaaa.', '...aaa...', '...aaa...', '...bbb...', '.........', '...bbb...'],
-};
-const INKS = { dust: ['#4aa8f0', '#e4f7ff'], pull: ['#ff4d6a', '', '#e2e8ff'], dash: ['#7fe3ff'], heal: ['#1f7a56', '#6dff9c'], life: ['#ff4d6a', '#ffd0d8'], start: ['#ffd24a', '#ff8a1e'] };
-function icon(name, x, y, k = 1, flat = null) {
-  ICONS[name].forEach((row, j) => { for (let i = 0; i < row.length; i++) if (row[i] !== '.') rect(x + i * k, y + j * k, k, k, flat ?? INKS[name]['abc'.indexOf(row[i])]); });
+const INKS = { dust: ['#4aa8f0', '#e4f7ff'], life: ['#ff4d6a', '#ffd0d8'], dash: ['#7fe3ff'], pulse: ['#b99aff', '#ffffff'], shield: ['#ff7d95', '#ffffff'] };
+const icon = (name, x, y, k = 1, flat = null) => drawIcon(ctx, name, x, y, k, flat ? [flat, flat] : INKS[name]);
+const affordable = () => NODES.some((n) => isNear(meta.up, n) && n.price <= meta.dust);
+// Способностей можно купить несколько, а в партию берут одну
+const owned = () => SKILLS.filter((key) => meta.up[key]);
+const activeSkill = () => { const have = owned(); return have.includes(meta.skill) ? meta.skill : have[0] ?? ''; };
+function upForRun() {
+  const up = { ...meta.up };
+  for (const key of owned()) if (key !== activeSkill()) delete up[key];
+  return up;
 }
-const priceOf = (key) => UPGRADES[key][meta.up[key] ?? 0];
-const affordable = () => Object.keys(UPGRADES).some((key) => priceOf(key) <= meta.dust);
+function pickSkill(key) { meta.skill = key; saveMeta(); toast = { text: t('withYou', T.nodes[key][0]), until: now + 1500 }; }
+function skillButton(key, x, y, w, h, fn) {
+  const on = key === activeSkill();
+  button(x, y, w, h, '', fn, { color: on ? '#1c5f86' : C.panel });
+  icon(key, x + Math.floor((w - 9) / 2) - (w > 24 ? 4 : 0), y + Math.floor((h - 9) / 2) - (w > 24 ? 5 : 1), w > 24 ? 2 : 1, on ? null : C.dim);
+}
+// Кнопка игры в меню и после партии. Рядом можно сменить способность одним нажатием
+function playRow(y, h, label) {
+  const have = owned(), n = have.indexOf(activeSkill()), many = have.length > 1;
+  if (many) skillButton(have[n], CX - 104, y, 28, h, () => pickSkill(have[(n + 1) % have.length]));
+  button(many ? CX - 72 : CX - 80, y, many ? 176 : 160, h, label, start, { color: C.go, primary: true, scale: 2 });
+}
 function shopButton(x, y, w) {
   // Кнопка светится, когда уже можно что-то купить
   const glow = affordable(), lit = glow && (reduced || Math.floor(now / 450) % 2);
-  button(x, y, w, 22, '', () => { keepRecord(); sendRun(); screen = 'shop'; clearFx(); }, { color: glow ? '#1c5f86' : C.panel2 });
+  button(x, y, w, 22, '', openTree, { color: glow ? '#1c5f86' : C.panel2 });
   text(T.upgrades, x + w / 2 + 7, y + 7, lit ? '#ffffff' : C.cyan, { align: 'center' });
   icon('dust', Math.round(x + w / 2 - textWidth(T.upgrades) / 2 - 7), y + 6);
 }
@@ -1467,33 +1742,81 @@ function twoButtons(y) {
   const place = screen === 'end' && result?.day?.place, label = place ? t('place', place) : screen === 'end' && sending ? (sending === 'busy' ? T.sending : T.notSent) : T.scores;
   button(CX + 2, y, 102, 22, label, () => openScores(place ? 'day' : tab), { color: place ? '#6b4a12' : C.panel2, ink: C.gold });
 }
-function buy(key) {
-  const price = priceOf(key);
-  if (price === undefined) return;
-  if (price > meta.dust) { toast = { text: T.poor, until: now + 1300 }; return; }
-  meta.dust -= price; meta.up = { ...meta.up, [key]: (meta.up[key] ?? 0) + 1 };
+// ---------- древо ----------
+
+let chosen = '', near = true, camera = [0, 0], grab = null, bought = null;
+const nameOfNode = (n) => T.nodes[n.up][0] + (maxOf(n.up) > 1 ? ' ' + n.level : '');
+function openTree() {
+  keepRecord(); sendRun(); screen = 'shop'; clearFx(); camera = [0, 0]; grab = null; bought = null;
+  // Сразу показываем самое дешёвое из того, что можно открыть
+  const next = NODES.filter((n) => isNear(meta.up, n)).sort((a, b) => a.price - b.price)[0];
+  choose(next ?? NODES[0]);
+}
+// Выбранный узел всегда виден: если он за краем, древо подвигается ровно на столько, сколько нужно
+function choose(n) {
+  const L = treeLayout(), half = [L.area.w, L.area.h].map((v) => Math.max(0, (v * S) / L.scale / 2 - 26));
+  chosen = n.key;
+  camera = placeOf(n).map((v, i) => clamp(camera[i], v - half[i], v + half[i]));
+}
+// На широком экране карточка стоит слева, на узком снизу. Древо занимает остальное место
+function treeLayout() {
+  const wide = VW > 420, x = wide ? 6 : CX - 104, area = wide ? { x: 220, y: 0, w: VW - 220, h: VH } : { x: 0, y: 26, w: VW, h: VH - 26 - 102 };
+  // whole - масштаб, при котором древо видно целиком. Считаем в точках экрана, чтобы пиксели были ровными
+  const whole = Math.max(1, Math.floor(Math.min((area.w * S) / (SPAN * 2 + 12), (area.h * S) / (SPAN * 2 + 12)))), close = Math.max(whole, Math.round(S), 1), scale = near ? close : whole;
+  return { wide, x, card: { x, y: VH - 98, w: 208, h: 60 }, area, scale, zoomable: whole < close, cx: area.x + area.w / 2, cy: area.y + area.h / 2 };
+}
+const toTree = (L, p) => [((p.x - L.cx) * S) / L.scale + camera[0], ((p.y - L.cy) * S) / L.scale + camera[1]];
+function nodeAt(p) {
+  const L = treeLayout();
+  if (!inside(p, L.area) || inside(p, L.card)) return null;
+  const [x, y] = toTree(L, p), list = NODES.map((n) => { const [a, b] = placeOf(n); return [Math.hypot(a - x, b - y), n]; }).sort((a, b) => a[0] - b[0]);
+  return list[0][0] < 18 ? list[0][1] : null;
+}
+function buy(n) {
+  if (n.price > meta.dust) { toast = { text: T.poor, until: now + 1300 }; return; }
+  meta.dust -= n.price; meta.up = { ...meta.up, [n.up]: n.level };
+  if (n.skill) meta.skill = n.up; // новую способность хочется сразу попробовать
+  bought = { at: now, n };
   saveMeta(); sfx.buy();
 }
 function drawShop() {
-  const y = Math.floor((VH - MIN_H) / 2) + 8, sum = String(meta.dust);
-  text(T.upgrades, CX, y, C.text, { align: 'center', scale: 2 });
-  icon('dust', CX - textWidth(sum, 2) / 2 - 24, y + 21, 2);
-  text(sum, CX + 4, y + 23, C.cyan, { align: 'center', scale: 2 });
-  Object.entries(UPGRADES).forEach(([key, costs], i) => {
-    const top = y + 46 + i * 45, have = meta.up[key] ?? 0, price = priceOf(key), can = price <= meta.dust;
-    frame(CX - 104, top, 208, 41, C.panel, C.line);
-    icon(key, CX - 98, top + 11, 2);
-    text(T.upNames[i], CX - 74, top + 6, C.text);
-    text(T.upTexts[i], CX - 74, top + 17, C.dim);
-    costs.forEach((_, n) => rect(CX - 74 + n * 12, top + 30, 9, 4, n < have ? C.green : '#2a3266'));
-    if (price === undefined) text(T.max, CX + 78, top + 17, C.green, { align: 'center' });
-    else {
-      button(CX + 55, top + 9, 45, 23, '', () => buy(key), { color: can ? C.go : C.panel2 });
-      icon('dust', CX + 59, top + 15); text(String(price), CX + 85, top + 17, can ? '#ffffff' : C.dim, { align: 'center' });
-    }
-  });
-  button(CX - 104, y + 276, 134, 32, T.play, start, { color: C.go, primary: true, scale: 2 });
-  button(CX + 35, y + 276, 69, 32, T.toMenu, toMenu);
+  const L = treeLayout(), n = nodeOf[chosen], most = 165;
+  camera = !near && L.zoomable ? [0, 0] : camera.map((v) => clamp(v, -most, most));
+  ctx.save();
+  ctx.beginPath(); ctx.rect(L.area.x, L.area.y, L.area.w, L.area.h); ctx.clip();
+  ctx.setTransform(L.scale, 0, 0, L.scale, Math.round(L.cx * S) - Math.round(camera[0] * L.scale), Math.round(L.cy * S) - Math.round(camera[1] * L.scale));
+  drawTree(ctx, { now, still: reduced, up: meta.up, dust: meta.dust, chosen, active: activeSkill(), names: T.branches });
+  if (bought && now < bought.at + 700) {
+    const k = (now - bought.at) / 700, [x, y] = placeOf(bought.n);
+    for (const q of [0, 0.25]) dots(x, y, radiusOfNode(bought.n) + 4 + Math.max(0, k - q) * 46, 30, k > 0.6 ? BRANCH[bought.n.branch] : '#ffffff', k, 2);
+  }
+  ctx.restore();
+
+  icon('dust', 6, 4, 2); text(String(meta.dust), 28, 6, C.cyan, { scale: 2 });
+  button(VW - 62, 4, 58, 19, T.toMenu, toMenu, { color: C.panel });
+  if (L.zoomable) {
+    button(VW - 85, 4, 19, 19, '', () => { near = !near; camera = [0, 0]; }, { color: C.panel });
+    rect(VW - 80, 12, 9, 2, C.text); if (!near) rect(VW - 77, 9, 2, 8, C.text);
+  }
+
+  const { x, y, w, h } = L.card, open = isOpen(meta.up, n), can = isNear(meta.up, n), col = BRANCH[n.branch], by = y + 41;
+  frame(x, y, w, h, C.panel, C.line);
+  drawIcon(ctx, n.up, x + 8, y + 9, 2, [col, '#ffffff']);
+  text(nameOfNode(n), x + 34, y + 7, C.text);
+  wrapText(T.nodes[n.up][n.level], w - 40).forEach((line, i) => text(line, x + 34, y + 18 + i * 9, C.dim));
+  if (can) {
+    const rich = n.price <= meta.dust, label = t('openFor', n.price);
+    button(x + 5, by, w - 10, 15, '', () => buy(n), { color: rich ? C.go : C.panel2 });
+    text(label, x + w / 2 - 6, by + 4, rich ? '#ffffff' : C.dim, { align: 'center' });
+    icon('dust', Math.round(x + w / 2 + textWidth(label) / 2) - 2, by + 3);
+  } else if (open && n.skill) {
+    if (activeSkill() === n.up) text(T.taken, x + w / 2, by + 4, C.green, { align: 'center' });
+    else button(x + 5, by, w - 10, 15, T.take, () => pickSkill(n.up), { color: '#1c5f86' });
+  } else text(open ? T.opened : n.price === undefined ? T.soon : t('first', nameOfNode(nodeOf[n.from[0]])), x + w / 2, by + 4, open ? C.green : n.price === undefined ? C.gold : C.dim, { align: 'center' });
+
+  const have = owned(), side = have.length * 29;
+  have.forEach((key, i) => skillButton(key, x + i * 29, VH - 34, 27, 30, () => { if (key !== activeSkill()) pickSkill(key); choose(NODES.find((q) => q.up === key)); }));
+  button(x + side, VH - 34, w - side, 30, T.play, start, { color: C.go, primary: true, scale: 2 });
 }
 
 // На сайте к результату добавляется ссылка. Русский адрес показываем по-русски
@@ -1523,8 +1846,9 @@ function player() {
 async function takeTicket() {
   if (!API || ticket || asking) return;
   asking = true;
-  const r = await ask({ do: 'ticket', token: player().token });
+  const token = player().token, r = await ask({ do: 'ticket', token });
   asking = false;
+  if (token !== meta.token) return takeTicket(); // пока ждали, прогресс переехал и ключ сменился
   if (r.seed) { ticket = r.seed; ticketAt = Date.now(); if (r.rules > RULES) { outdated = true; freshen(); } } else setTimeout(takeTicket, 8000);
 }
 // Вышла новая версия: страница обновится сама, но только в меню и один раз
@@ -1617,29 +1941,70 @@ function editName() {
   document.body.append(form); input.focus(); input.select();
 }
 
+// Перенос прогресса: одно устройство показывает код, на другом его вводят
+function moveProgress() {
+  if (document.querySelector('form')) return;
+  const form = document.createElement('form');
+  form.innerHTML = '<b></b><button type="button" class="wide"></button><output hidden></output><p hidden></p><label><b></b><input inputmode="numeric" maxlength="11" autocomplete="off" enterkeyhint="done"></label><p role="status"></p><div><button></button><button type="button"></button></div>';
+  const [show, ok, no] = form.querySelectorAll('button'), [title, label] = form.querySelectorAll('b'), [how, note] = form.querySelectorAll('p'), code = form.querySelector('output'), input = form.querySelector('input');
+  title.textContent = T.moveTitle; show.textContent = T.moveShow; how.textContent = T.moveHow; label.textContent = T.moveAsk; note.textContent = T.moveNote; ok.textContent = T.moveGo; no.textContent = T.moveClose;
+  const close = () => form.remove(), fail = (text) => { note.textContent = text; note.className = 'bad'; };
+  no.onclick = close;
+  form.onkeydown = (e) => { e.stopPropagation(); if (e.key === 'Escape') close(); };
+  show.onclick = async () => {
+    show.disabled = true;
+    const { token } = player(), r = await ask({ do: 'save', token, data: packSave(meta) });
+    show.disabled = false;
+    if (!r.code) return fail(T.moveNet);
+    code.textContent = r.code.slice(0, 4) + ' ' + r.code.slice(4);
+    code.hidden = how.hidden = false; show.hidden = true;
+  };
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const typed = input.value.replace(/\D/g, '');
+    if (typed.length !== 8) { fail(T.moveBad); input.focus(); return; }
+    ok.disabled = true;
+    const r = await ask({ do: 'load', token: player().token, code: typed });
+    ok.disabled = false;
+    const next = r.data && mergeSave(meta, r.data);
+    if (!next) { fail(r.error === 'net' || r.error === 'server' ? T.moveNet : T.moveBad); input.focus(); return; }
+    Object.assign(meta, next); saveMeta();
+    // Билет выдан прежнему ключу, а таблица теперь должна узнавать игрока по новому
+    ticket = null; lists = {}; result = null; takeTicket();
+    close(); sfx.buy(); toast = { text: T.moved, until: now + 3000 };
+  };
+  document.body.append(form);
+}
+
 // ---------- ввод ----------
 
 const setPointer = (e) => { pointer.x = (e.clientX * DPR) / S; pointer.y = (e.clientY * DPR) / S; };
 const inPlay = () => screen === 'play' && !paused && !game.over;
 canvas.addEventListener('pointerdown', (e) => {
   if (e.button) return;
-  // Рывок срабатывает сразу и не сбивает палец, который управляет полётом
-  if (inPlay() && game.up.dash && e.pointerType !== 'mouse') {
-    const spot = dashSpot();
-    if (Math.hypot((e.clientX * DPR) / S - spot.x, (e.clientY * DPR) / S - spot.y) < spot.r + 8) { unlockAudio(); wantDash = true; return; }
+  // Способность срабатывает сразу и не сбивает палец, который управляет полётом
+  if (inPlay() && skillOf(game) && e.pointerType !== 'mouse') {
+    const spot = skillSpot();
+    if (Math.hypot((e.clientX * DPR) / S - spot.x, (e.clientY * DPR) / S - spot.y) < spot.r + 8) { unlockAudio(); wantAct = true; return; }
   }
   unlockAudio(); setPointer(e); touchMode = e.pointerType === 'touch';
   try { canvas.setPointerCapture(e.pointerId); } catch { /* указатель уже отпущен */ }
   const hit = hot.find((r) => inside(pointer, r));
   if (hit) { press = hit; return; }
-  if (inPlay() && e.pointerType === 'mouse') wantDash = true;
+  if (screen === 'shop') { grab = { x: pointer.x, y: pointer.y, camera, moved: false }; return; }
+  if (inPlay() && e.pointerType === 'mouse') wantAct = true;
   if (screen === 'play' && !paused && e.pointerType !== 'mouse') { stick = { x: pointer.x, y: pointer.y, id: e.pointerId }; mouse = null; }
 });
 canvas.addEventListener('pointermove', (e) => {
   if (stick && e.pointerId !== stick.id) return;
   setPointer(e);
   if (e.pointerType === 'mouse') { mouse = true; touchMode = false; }
-  canvas.style.cursor = hot.some((r) => inside(pointer, r)) ? 'pointer' : 'default';
+  if (grab) {
+    const dx = pointer.x - grab.x, dy = pointer.y - grab.y, k = S / treeLayout().scale;
+    if (Math.hypot(dx, dy) > 5) grab.moved = true;
+    if (grab.moved) camera = [grab.camera[0] - dx * k, grab.camera[1] - dy * k];
+  }
+  canvas.style.cursor = hot.some((r) => inside(pointer, r)) || (screen === 'shop' && nodeAt(pointer)) ? 'pointer' : 'default';
   // Джойстик едет за пальцем, чтобы разворот всегда был быстрым
   if (stick) { const dx = pointer.x - stick.x, dy = pointer.y - stick.y, l = Math.hypot(dx, dy); if (l > 34) { stick.x += (dx / l) * (l - 34); stick.y += (dy / l) * (l - 34); } }
 });
@@ -1647,16 +2012,17 @@ canvas.addEventListener('pointerup', (e) => {
   if (stick && e.pointerId !== stick.id) return;
   setPointer(e);
   if (press) { const p = press; press = null; if (inside(pointer, p)) { sfx.tap(); p.fn(); } }
+  if (grab) { const n = grab.moved ? null : nodeAt(pointer); grab = null; if (n) { choose(n); sfx.tap(); } }
   stick = null;
   if (e.pointerType === 'touch') pointer.x = pointer.y = -99;
 });
-canvas.addEventListener('pointercancel', () => { press = null; stick = null; });
+canvas.addEventListener('pointercancel', () => { press = null; stick = null; grab = null; });
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 addEventListener('keydown', (e) => {
   if (e.ctrlKey || e.metaKey) return;
   if (/^(Arrow|Key[WASD]$)/.test(e.code)) { keys.add(e.code); if (e.code.startsWith('Arrow')) e.preventDefault(); return; }
   if (e.repeat) return;
-  if (e.code === 'Space' && inPlay()) { e.preventDefault(); wantDash = true; return; }
+  if (e.code === 'Space' && inPlay()) { e.preventDefault(); wantAct = true; return; }
   if (e.code === 'Space' || e.code === 'Enter') { e.preventDefault(); unlockAudio(); hot.find((r) => r.primary)?.fn(); } else if (e.code === 'Escape') {
     if (screen === 'play' && !endAt) paused = !paused; else if (screen === 'end' || screen === 'shop' || screen === 'scores') toMenu();
   }
@@ -1729,7 +2095,7 @@ addEventListener('focus', () => { if (ticket && Date.now() - ticketAt > 24 * 360
 if (location.hash.includes('debug')) window.debug = {
   get game() { return game; }, get screen() { return screen; }, get paused() { return paused; }, get hot() { return hot; }, get view() { return { VW, VH, S, zoom }; },
   get ticket() { return ticket; }, get tape() { return tape; }, get result() { return result; }, get lists() { return lists; },
-  get sending() { return sending; }, meta, step, react, isDanger, zoomOf, shareText, keys,
+  get sending() { return sending; }, meta, nodeAt, treeLayout, get chosen() { return chosen; }, step, react, isDanger, zoomOf, shareText, keys,
 };
 
 return {  };
