@@ -76,13 +76,15 @@ const traitOf = (stage) => ({ speed: 1, pull: 1, ...(TRAITS[stage] ?? (stage >= 
 const RUSH = 190;                 // предел прибавки к скорости опасных тел
 // С десятой галактики предел растёт без конца: иначе с полным древом партия не кончается
 // и ещё быстрее с двадцать пятой: полное древо на широком экране иначе живёт почти 20 минут
-const RUSH_FROM = 20, RUSH_MORE = 9, RUSH_LAST = 35, RUSH_LAST_MORE = 14;
+const RUSH_FROM = 20, RUSH_MORE = 9, RUSH_LAST = 35, RUSH_LAST_MORE = 30;
 const rushOf = (stage) => Math.min(RUSH, stage * 6 + Math.max(0, stage - SUN) * 5) + Math.max(0, stage - RUSH_FROM) * RUSH_MORE + Math.max(0, stage - RUSH_LAST) * RUSH_LAST_MORE;
 // Чем быстрее планеты, тем больше их проносится за секунду. Поэтому с десятой галактики их
-// становится меньше ровно во столько раз, во сколько они ускорились, зато целятся они точнее
+// становится меньше, причём быстрее, чем растёт скорость, зато целятся они точнее.
+// Съедобных камней и осколков там тоже вдвое меньше: за ними не было видно опасных
 const paceOf = (stage) => 20 + rushOf(stage);
-const calmOf = (stage) => (stage <= RUSH_FROM ? 1 : paceOf(RUSH_FROM) / paceOf(stage));
-const missOf = (stage) => (stage <= RUSH_FROM ? Math.max(0.45, 1.2 - Math.max(0, stage - SUN) * 0.07) : Math.max(0.3, 0.45 - (stage - RUSH_FROM) * 0.02));
+const calmOf = (stage) => { const k = stage <= RUSH_FROM ? 1 : paceOf(RUSH_FROM) / paceOf(stage); return k * Math.sqrt(k); }; // степень 1,5 без Math.pow: он в браузерах разный
+const missOf = (stage) => (stage <= RUSH_FROM ? Math.max(0.45, 1.2 - Math.max(0, stage - SUN) * 0.07) : Math.max(0.2, 0.45 - (stage - RUSH_FROM) * 0.02));
+const foodOf = (stage) => Math.max(0.5, 1 - Math.max(0, stage - RUSH_FROM) * 0.04);
 // Улучшения за звёздную пыль: цена каждого уровня. Без них сложность эталонная
 const UPGRADES = { pull: [40, 120, 300, 600], dash: [60, 250, 600], heal: [50, 200, 450], life: [200, 700], start: [80, 300, 700], ram: [1400], shield: [900], pulse: [400, 1300],
   dash2: [2200], spikes: [1800], moon: [700, 2000], slow: [900, 1900], slot: [2500],
@@ -198,7 +200,7 @@ function addThing(g, danger, first) {
 }
 
 const worldArea = (g) => { const r = reachOf(g) * 1.45 * zoomOf(g.stage); return Math.PI * r * r; };
-const foodLimit = (g) => Math.round(worldArea(g) / FOOD_AREA);
+const foodLimit = (g) => Math.round((worldArea(g) / FOOD_AREA) * foodOf(g.stage));
 
 function populate(g, first = false) {
   const reach = reachOf(g), area = worldArea(g);
@@ -589,7 +591,7 @@ const $replay = (() => {
 const { createGame, step, sin, cos, UPGRADES, skillsIn } = $engine;
 
 // Меняйте номер при любой правке правил в engine.js: старые записи иначе не сойдутся
-const RULES = 7;
+const RULES = 8;
 const ANGLES = 128, POWERS = 7, RUN = 31;
 const MAX_STEPS = 60 * 60 * 60; // час игры
 const VIEW = { minW: 216, minH: 350, max: 2600, changes: 40 };
@@ -690,6 +692,8 @@ function newToken() {
 return { API, ask, newToken };
 })();
 const $i18n = (() => {
+// Номер версии в углу меню. Должен совпадать с package.json, за этим следит тест
+const VERSION = '0.10.2';
 const TEXT = {
   ru: {
     title: 'КОСМОКОМ', tagline: 'ИЗ КАМЕШКА В ГАЛАКТИКУ', play: 'ИГРАТЬ', again: 'ЕЩЁ РАЗ', resume: 'ПРОДОЛЖИТЬ',
@@ -770,7 +774,7 @@ const TEXT = {
   },
 };
 
-return { TEXT };
+return { VERSION, TEXT };
 })();
 const $font = (() => {
 // Пиксельный шрифт 5x7. Каждый символ - 7 строк, строка - одна цифра base32,
@@ -1280,7 +1284,7 @@ const { STAGES, SUN, SKILLS, needOf, radiusOf, bolideTier, COMET_DUST, GOLD_DUST
 const { RULES, VIEW, encode, decode, newTape, tapeStep, pack } = $replay;
 const { packSave, mergeSave } = $save;
 const { API, ask, newToken } = $net;
-const { TEXT } = $i18n;
+const { TEXT, VERSION } = $i18n;
 const { drawText, textWidth, wrapText } = $font;
 const { planet, silhouette, FRAMES, FOE_GALAXY } = $planets;
 const { rock, ROCK_COLOR, GOLD_ROCK } = $rocks;
@@ -1307,7 +1311,7 @@ const foodLook = (stage, variant) => (stage < SUN ? null : stage < 10 ? [1, 3, 4
 // ---------- сохранения ----------
 
 // Проба на своём компьютере: по адресу с #test много пыли и отдельное сохранение
-const TEST = location.hash.startsWith('#test') && location.hostname === 'localhost', SAVE = TEST ? 'kom-test.' : 'kom.';
+const TEST = location.hash.startsWith('#test') && location.hostname === 'localhost', SAVE = TEST ? 'kom-test.' : 'kom.', JUMP = TEST ? Number(location.hash.match(/^#test-(\d+)$/)?.[1] ?? 0) : 0;
 const store = {
   get(key, fallback) { try { return JSON.parse(localStorage.getItem(SAVE + key)) ?? fallback; } catch { return fallback; } },
   set(key, value) { try { localStorage.setItem(SAVE + key, JSON.stringify(value)); } catch { /* приватный режим */ } },
@@ -1316,6 +1320,7 @@ const meta = Object.assign({
   lang: (navigator.language || 'en').toLowerCase().startsWith('ru') ? 'ru' : 'en', mute: false, best: 0, far: 0, dust: TEST ? 30000 : 0, up: {}, skill: '', skill2: '', seenSkills: {}, seenRed: false, seenNew: false,
   token: '', name: '', sent: null,
 }, store.get('meta', {}));
+if (JUMP) { for (const n of NODES) meta.up[n.up] = maxOf(n.up); meta.skill ||= 'dash'; meta.skill2 ||= 'slow'; }
 const saveMeta = () => store.set('meta', meta);
 if (meta.seenDash) meta.seenSkills.dash = true; // так подсказка про рывок хранилась до версии 0.9
 setMuted(meta.mute);
@@ -1371,6 +1376,8 @@ function start() {
   sent = offline; sending = API && offline ? 'fail' : ''; result = null; ticket = null; takeTicket();
   clearFx();
   if (API && offline) banner = { text: T.noTicket, color: C.dim, until: now + 3000 };
+  // Проба: localhost/#test-25 начинает сразу с 25-й галактики, с полным древом и без рекордов
+  if (JUMP) { Object.assign(game, { stage: STAGES - 2 + JUMP, things: [], waveEnd: 5 }); sent = true; sending = ''; }
   zoom = zoomOf(game.stage); big = 1; want = [false, false]; banked = 0; cam = { x: 0, y: 0 }; drift = { x: 0, y: 0 }; acc = 0; shown = 0; moved = 0; paused = false; endAt = 0; record = false; mouse = null;
   screen = 'play';
   // Подсказки о новых способностях идут одна за другой
@@ -1864,6 +1871,8 @@ function drawMenu() {
   }, { color: C.panel });
   soundButtons(CX - 45, y + 310, 73, 3);
   if (API) button(CX - 104, y + 331, 208, 17, T.move, moveProgress, { color: C.panel, ink: C.cyan });
+  // Номер версии в углу, если там его не закроют кнопки
+  if (VH - 12 > y + 348 || VW - 4 - textWidth('V' + VERSION) > CX + 106) text('V' + VERSION, VW - 4, VH - 11, C.dim, { align: 'right' });
 }
 
 // ---------- улучшения ----------
