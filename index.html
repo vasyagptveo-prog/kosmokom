@@ -83,6 +83,13 @@ const SWELL = 0.2;         // настолько игрок раздуваетс
 const SAFE_TIME = 1.7;     // неуязвимость после удара, секунд
 const WAVE_TIME = 5, WAVE_GAP = 0.3; // после перехода новые опасные тела прилетают по одному, а не стеной
 const SPEED = 80, ACCEL = 5.5;
+// События разбавляют полёт, но не добавляют тесноты. Дождь приносит летящую еду, комета -
+// пыль, а болид - одно быстрое тело по линии, которую видно заранее. Он ломает всё на пути
+const EVENTS = ['shower', 'comet', 'bolide'];
+const COMET_DUST = 15;
+const LANE_TIME = 1.8;     // столько секунд линия горит до прилёта болида
+const EVENT_FIRST = 16, EVENT_GAP = [16, 26];
+const SHOWER_TIME = 5, SHOWER_GAP = 0.2, BOLIDE_SPEED = 330, BOLIDE_FROM = 1;
 const EDIBLE = 0.8;               // меньше этой доли твоего размера - можно собирать
 const PULL = 14;                  // на таком расстоянии камни сами тянутся к игроку
 const FOOD_AREA = 10500;          // один камень на столько квадратных пикселей
@@ -117,6 +124,7 @@ function createGame({ seed, view = { w: 216, h: 400 }, up = {} }) {
     rng: hashSeed(seed), time: 0, nextId: 1, stage: up.start ?? 0, up: { ...up }, lives: up.life ?? 0, dust: 0, dashWait: 0, got: 0, total: 0, score: 0, hits: 0,
     x: 0, y: 0, vx: 0, vy: 0, rot: 0, spin: 0.6, stones: [], cracked: false, healed: 0, safe: 0,
     things: [], over: false, view, waveEnd: 0, nextFoe: 0,
+    event: null, nextEvent: EVENT_FIRST, lastEvent: '',
   };
   populate(g, true);
   return g;
@@ -158,8 +166,9 @@ function populate(g, first = false) {
   // На большом экране опасность видна сразу со всех сторон, поэтому там просторнее
   const thin = Math.min(1, root32(97200 / (g.view.w * g.view.h)));
   let danger = 0;
-  for (const e of g.things) if (isDanger(g, e)) danger++;
-  let food = g.things.length - danger;
+  let guests = 0;
+  for (const e of g.things) if (e.bolide || e.kind === 'comet') guests++; else if (isDanger(g, e)) danger++;
+  let food = g.things.length - danger - guests;
   const wantFood = foodLimit(g), wantDanger = Math.round(area * thin / DANGER_AREA[Math.min(g.stage, DANGER_AREA.length - 1)]);
   for (let i = 0; first && i < NEAR_FOOD; i++, food++) addThing(g, false, 'near');
   while (food++ < wantFood) addThing(g, false, first);
@@ -167,6 +176,50 @@ function populate(g, first = false) {
     if (g.time < g.waveEnd) { if (g.time < g.nextFoe) break; g.nextFoe = g.time + WAVE_GAP; }
     addThing(g, true, first);
   }
+}
+
+// ---------- события ----------
+
+// Гость влетает из-за края экрана по прямой, которая проходит в стороне side от точки (x, y)
+function flyIn(g, x, y, dx, dy, side, speed, extra) {
+  const far = reachOf(g) * 1.2, v = px(g, speed), off = px(g, side);
+  g.things.push({ id: g.nextId++, x: x - dx * far - dy * off, y: y - dy * far + dx * off, vx: dx * v, vy: dy * v, rot: rand(g) * 6.28, spin: between(g, -4, 4), variant: Math.floor(rand(g) * 5), tier: -1, lock: 0, safe: 0, born: -9, used: false, ...extra });
+}
+const cometSize = (g) => radiusOf(g.stage) * 0.55;
+const bolideTier = (g) => Math.min(g.stage < SUN ? SUN : Infinity, g.stage + 1);
+
+function happen(g, events) {
+  const ev = g.event;
+  if (!ev) {
+    if (g.time < g.nextEvent || g.time < g.waveEnd) return;
+    // Одно и то же не повторяется подряд, а болид не добивает треснувшего
+    const list = EVENTS.filter((k) => k !== g.lastEvent && (k !== 'bolide' || (g.stage >= BOLIDE_FROM && !g.cracked)));
+    const kind = list[Math.floor(rand(g) * list.length)], a = rand(g) * Math.PI * 2;
+    g.lastEvent = kind;
+    g.event = { kind, a, dx: cos(a), dy: sin(a), x: g.x + g.vx * 0.5, y: g.y + g.vy * 0.5, start: g.time, next: g.time, flying: false };
+    events.push({ type: 'event', kind });
+    return;
+  }
+  let done = false;
+  if (ev.kind === 'shower') {
+    if (g.time >= ev.next) {
+      const a = ev.a + between(g, -0.07, 0.07);
+      ev.next += SHOWER_GAP;
+      flyIn(g, g.x, g.y, cos(a), sin(a), between(g, -120, 120), between(g, 115, 165), { kind: 'rock', r: radiusOf(g.stage) * between(g, 0.32, 0.45), meteor: true });
+    }
+    done = g.time > ev.start + SHOWER_TIME;
+  } else if (!ev.flying) {
+    if (ev.kind === 'comet') flyIn(g, g.x, g.y, ev.dx, ev.dy, between(g, 30, 75) * (rand(g) < 0.5 ? -1 : 1), 100, { kind: 'comet', r: cometSize(g) });
+    else {
+      if (g.time < ev.start + LANE_TIME) return;
+      // Линия осталась на месте, а игрок мог улететь вдоль неё: болид стартует за его экраном
+      const along = (g.x - ev.x) * ev.dx + (g.y - ev.y) * ev.dy, tier = bolideTier(g);
+      flyIn(g, ev.x + ev.dx * along, ev.y + ev.dy * along, ev.dx, ev.dy, 0, BOLIDE_SPEED, { kind: 'body', tier, r: radiusOf(tier), bolide: true });
+      events.push({ type: 'launch' });
+    }
+    ev.flying = true;
+  } else done = !g.things.some((e) => e.bolide || e.kind === 'comet');
+  if (done) { g.event = null; g.nextEvent = g.time + between(g, EVENT_GAP[0], EVENT_GAP[1]); }
 }
 
 // Впитанные камни раздувают игрока. Предел 20% выбран так, чтобы ровесник
@@ -231,6 +284,12 @@ function step(g, ix = 0, iy = 0, dash = false) {
   if (smashed.length) g.things = g.things.filter((e) => !e.gone);
 
   for (const e of eaten) {
+    if (e.kind === 'comet') {
+      const points = 100 * (g.stage + 1);
+      g.dust += COMET_DUST; g.score += points;
+      events.push({ type: 'comet', x: e.x, y: e.y, points });
+      continue;
+    }
     g.stones.push({ r: e.r, kind: e.kind, tier: e.tier, variant: e.variant });
     g.got++; g.total++;
     // За камни, которые уже собирали до удара, очков нет: врезаться нарочно невыгодно
@@ -243,6 +302,7 @@ function step(g, ix = 0, iy = 0, dash = false) {
   if (eaten.length) { const gone = new Set(eaten); g.things = g.things.filter((e) => !gone.has(e)); }
 
   if (g.got >= needOf(g.stage)) grow(g, events);
+  happen(g, events);
   populate(g, events.some((e) => e.type === 'grow'));
   return events;
 }
@@ -275,6 +335,14 @@ function clashes(g, events) {
   for (let i = 0; i < all.length; i++) for (let j = i + 1; j < all.length; j++) {
     const a = all[i], b = all[j], dx = b.x - a.x, dy = b.y - a.y, d = hypot(dx, dy) || 1, over = a.r + b.r - d;
     if (over <= 0 || a.gone || b.gone) continue;
+    if (a.bolide || b.bolide) {
+      // Болид летит дальше, а тот, кого он задел, разлетается сразу
+      const e = a.bolide ? b : a;
+      e.gone = true;
+      shatter(g, e, BREAK_BITS);
+      events.push({ type: 'clash', x: e.x, y: e.y, r: e.r, tier: e.tier, variant: e.variant, dead: true });
+      continue;
+    }
     // Страдает тот, кто встретил тело своего размера или больше
     const hurtA = b.r >= a.r * EDIBLE, hurtB = a.r >= b.r * EDIBLE, nx = dx / d, ny = dy / d;
     if (hurtA) hurt(g, a, events);
@@ -291,7 +359,7 @@ function crash(g, e, events) {
   g.hits++;
   const dx = g.x - e.x, dy = g.y - e.y, d = hypot(dx, dy) || 1, size = bulk(g);
   // Ровеснику достаётся тоже, а тому, кто намного больше, всё равно
-  if (size >= e.r * EDIBLE) { hurt(g, e, events); g.things = g.things.filter((t) => !t.gone); }
+  if (!e.bolide && size >= e.r * EDIBLE) { hurt(g, e, events); g.things = g.things.filter((t) => !t.gone); }
   const saved = g.cracked && g.lives > 0;
   if (g.cracked && !saved) {
     g.over = true;
@@ -308,7 +376,7 @@ function crash(g, e, events) {
   g.stones = []; g.got = 0;
   g.cracked = true; g.healed = 0; g.safe = saved ? SAFE_TIME * 2 : SAFE_TIME;
   g.vx = (dx / d) * px(g, 150); g.vy = (dy / d) * px(g, 150);
-  e.vx = -(dx / d) * px(g, 30); e.vy = -(dy / d) * px(g, 30);
+  if (!e.bolide) { e.vx = -(dx / d) * px(g, 30); e.vy = -(dy / d) * px(g, 30); }
   return events;
 }
 
@@ -321,6 +389,7 @@ function grow(g, events) {
   // Масштаб сменился, но на экране всё должно остаться на своих местах и лететь
   // с прежней скоростью: растягиваем мир во столько же раз, во сколько отъехала камера
   const stretch = zoomOf(from) / zoomOf(g.stage);
+  if (g.event) { g.event.x *= stretch; g.event.y *= stretch; }
   for (const o of [g, ...g.things]) { o.x *= stretch; o.y *= stretch; o.vx *= stretch; o.vy *= stretch; }
   const news = { type: 'grow', from, stage: g.stage, stretch, dust: [] };
   events.push(news);
@@ -329,20 +398,21 @@ function grow(g, events) {
   g.things = g.things.filter((e) => e.kind !== 'rock');
   // Из тел, что были опасны, а теперь съедобны, остаются ближайшие: это награда,
   // но на широком экране их не должно хватать на целый этап
-  const prey = g.things.filter((e) => !isDanger(g, e)).sort((a, b) => hypot(a.x - g.x, a.y - g.y) - hypot(b.x - g.x, b.y - g.y));
+  for (const e of g.things) if (e.kind === 'comet') e.r = cometSize(g);
+  const prey = g.things.filter((e) => e.kind === 'body' && !isDanger(g, e)).sort((a, b) => hypot(a.x - g.x, a.y - g.y) - hypot(b.x - g.x, b.y - g.y));
   const extra = new Set(prey.slice(PREY));
   g.things = g.things.filter((e) => !extra.has(e));
   const left = new Set(g.things);
   news.dust = before.filter((e) => !left.has(e));
   // Ударная волна отталкивает всё опасное, чтобы новый этап не начался с удара
   for (const e of g.things) {
-    if (!isDanger(g, e)) continue;
+    if (e.bolide || !isDanger(g, e)) continue;
     const dx = e.x - g.x, dy = e.y - g.y, d = hypot(dx, dy) || 1;
     if (d < px(g, 130)) { e.vx = (dx / d) * px(g, 45); e.vy = (dy / d) * px(g, 45); }
   }
 }
 
-return { STEP, sin, cos, STAGES, SUN, needOf, traitOf, UPGRADES, STAGE_DUST, canDash, dashPart, healNeed, SWELL, SAFE_TIME, radiusOf, screenRadius, zoomOf, createGame, isDanger, bulk, step };
+return { STEP, sin, cos, STAGES, SUN, needOf, traitOf, UPGRADES, STAGE_DUST, canDash, dashPart, healNeed, SWELL, SAFE_TIME, EVENTS, COMET_DUST, LANE_TIME, radiusOf, screenRadius, zoomOf, createGame, isDanger, bolideTier, bulk, step };
 })();
 const $replay = (() => {
 // Запись партии: какой мир, какие улучшения и куда вели палец на каждом шаге.
@@ -350,7 +420,7 @@ const $replay = (() => {
 const { createGame, step, sin, cos, UPGRADES } = $engine;
 
 // Меняйте номер при любой правке правил в engine.js: старые записи иначе не сойдутся
-const RULES = 2;
+const RULES = 3;
 const ANGLES = 128, POWERS = 7, RUN = 31;
 const MAX_STEPS = 60 * 60 * 60; // час игры
 const VIEW = { minW: 216, minH: 350, max: 2600, changes: 40 };
@@ -433,8 +503,8 @@ const LIVE = 'https://script.google.com/macros/s/AKfycbz6TkBPn837dR9PoNwRgAZqnfI
 const local = ['localhost', '127.0.0.1'].includes(location.hostname) && !location.hash.includes('live');
 const API = local ? 'http://localhost:5190' : LIVE;
 
-async function ask(body) {
-  const stop = new AbortController(), timer = setTimeout(() => stop.abort(), 25000);
+async function ask(body, wait = 25000) {
+  const stop = new AbortController(), timer = setTimeout(() => stop.abort(), wait);
   try {
     // Обычный текст вместо JSON избавляет браузер от лишнего предварительного запроса
     const res = await fetch(API, { method: 'POST', headers: { 'content-type': 'text/plain;charset=utf-8' }, body: JSON.stringify(body), signal: stop.signal });
@@ -451,10 +521,11 @@ const $i18n = (() => {
 const TEXT = {
   ru: {
     title: 'КОСМОКОМ', tagline: 'ИЗ КАМЕШКА В ГАЛАКТИКУ', play: 'ИГРАТЬ', again: 'ЕЩЁ РАЗ', resume: 'ПРОДОЛЖИТЬ',
-    best: 'РЕКОРД {0}', far: 'ЛУЧШИЙ РАЗМЕР: {0}', soundOn: 'ЗВУК ЕСТЬ', soundOff: 'БЕЗ ЗВУКА', paused: 'ПАУЗА',
+    best: 'РЕКОРД {0}', far: 'ЛУЧШИЙ РАЗМЕР: {0}', soundOn: 'ЗВУКИ: ДА', soundOff: 'ЗВУКИ: НЕТ', musicOn: 'МУЗЫКА: ДА', musicOff: 'МУЗЫКА: НЕТ', credit: 'SECTION7 · MIST CITY', license: 'МУЗЫКА: CC BY 4.0, ИЗМЕНЕНА', paused: 'ПАУЗА',
     stage: 'ЭТАП {0}', grown: 'ТЕПЕРЬ ТЫ — {0}!',
     hintTouch: 'ВЕДИ ПАЛЬЦЕМ, КУДА ЛЕТЕТЬ', hintMouse: 'ЛЕТИ ЗА МЫШЬЮ', hintEat: 'СОБИРАЙ МЕЛКИЕ КАМНИ',
     hintRed: 'ОТ КРАСНЫХ УВОРАЧИВАЙСЯ!', hintNew: 'ТЕ, КТО МЕНЬШЕ ТЕБЯ, РАЗБИВАЮТСЯ',
+    shower: 'МЕТЕОРНЫЙ ДОЖДЬ! ЛОВИ!', comet: 'КОМЕТА! ДОГОНИ ЕЁ', bolide: 'БОЛИД! УЙДИ С ЛИНИИ',
     cracked: 'ТРЕЩИНА! СОБЕРИ ЕЩЁ {0}, ИНАЧЕ СМЕРТЬ', healed: 'ТРЕЩИНА ЗАТЯНУЛАСЬ',
     dead: 'ТЫ РАЗБИЛСЯ', reached: 'ТВОЙ РАЗМЕР', stones: 'КАМНЕЙ {0} · ВРЕМЯ {1}', record: 'НОВЫЙ РЕКОРД!',
     share: 'ПОДЕЛИТЬСЯ', copied: 'РЕЗУЛЬТАТ СКОПИРОВАН', copyFail: 'НЕ УДАЛОСЬ СКОПИРОВАТЬ', toMenu: 'В МЕНЮ',
@@ -466,15 +537,16 @@ const TEXT = {
     upTexts: ['КАМНИ ЛЕТЯТ К ТЕБЕ', 'ПРОЛЕТАЕШЬ СКВОЗЬ', 'НУЖНО МЕНЬШЕ КАМНЕЙ', 'ПЕРЕЖИВЁШЬ ГИБЕЛЬ', 'НАЧИНАЕШЬ КРУПНЕЕ'],
     scores: 'РЕКОРДЫ', place: 'МЕСТО {0}', today: 'СЕГОДНЯ', always: 'ЗА ВСЁ ВРЕМЯ', loading: 'ЗАГРУЖАЮ...', offline: 'НЕТ СВЯЗИ С ТАБЛИЦЕЙ', nobody: 'ПОКА НИКОГО. БУДЬ ПЕРВЫМ!',
     name: 'ИМЯ: {0}', nameAsk: 'Как вас назвать в таблице?', nameNote: 'Имя увидят все. От 2 до 14 букв или цифр.', nameOk: 'Сохранить', nameNo: 'Отмена', nameBad: 'Такое имя не подойдёт, попробуйте другое', nameNet: 'Нет связи, попробуйте позже',
-    oldGame: 'ИГРА ОБНОВИЛАСЬ, ОБНОВИ СТРАНИЦУ', nicks: ['КОМЕТА', 'МЕТЕОР', 'ПУЛЬСАР', 'КВАЗАР', 'СПУТНИК', 'ОРБИТА'],
+    oldGame: 'ИГРА ОБНОВИЛАСЬ, ОБНОВИ СТРАНИЦУ', sending: 'ОТПРАВЛЯЮ...', notSent: 'НЕ ОТПРАВЛЕНО', later: 'ОТПРАВЛЮ, КОГДА БУДЕТ СВЯЗЬ', noTicket: 'НЕТ СВЯЗИ: БЕЗ МЕСТА В ТАБЛИЦЕ', nicks: ['КОМЕТА', 'МЕТЕОР', 'ПУЛЬСАР', 'КВАЗАР', 'СПУТНИК', 'ОРБИТА'],
     shareTitle: 'Космоком',
   },
   en: {
     title: 'ROCKBALL', tagline: 'FROM A PEBBLE TO A GALAXY', play: 'PLAY', again: 'PLAY AGAIN', resume: 'CONTINUE',
-    best: 'BEST {0}', far: 'BIGGEST: {0}', soundOn: 'SOUND ON', soundOff: 'SOUND OFF', paused: 'PAUSED',
+    best: 'BEST {0}', far: 'BIGGEST: {0}', soundOn: 'SOUNDS: ON', soundOff: 'SOUNDS: OFF', musicOn: 'MUSIC: ON', musicOff: 'MUSIC: OFF', credit: 'SECTION7 · MIST CITY', license: 'MUSIC: CC BY 4.0, MODIFIED', paused: 'PAUSED',
     stage: 'STAGE {0}', grown: 'YOU ARE NOW: {0}!',
     hintTouch: 'DRAG TO FLY', hintMouse: 'FLY AFTER THE MOUSE', hintEat: 'COLLECT SMALLER ROCKS',
     hintRed: 'DODGE THE RED ONES!', hintNew: 'SMASH PLANETS SMALLER THAN YOU',
+    shower: 'METEOR SHOWER! CATCH THEM!', comet: 'A COMET! CATCH IT', bolide: 'FIREBALL! LEAVE THE LINE',
     cracked: 'CRACKED! GET {0} MORE OR DIE', healed: 'CRACK HEALED',
     dead: 'YOU SHATTERED', reached: 'YOU GREW INTO', stones: 'ROCKS {0} · TIME {1}', record: 'NEW RECORD!',
     share: 'SHARE', copied: 'RESULT COPIED', copyFail: 'COULD NOT COPY', toMenu: 'TO MENU',
@@ -486,7 +558,7 @@ const TEXT = {
     upTexts: ['ROCKS FLY TO YOU', 'FLY RIGHT THROUGH', 'FEWER ROCKS NEEDED', 'SURVIVE ONE DEATH', 'START OUT BIGGER'],
     scores: 'SCORES', place: 'PLACE {0}', today: 'TODAY', always: 'ALL TIME', loading: 'LOADING...', offline: 'NO CONNECTION TO SCORES', nobody: 'NOBODY YET. BE THE FIRST!',
     name: 'NAME: {0}', nameAsk: 'What should we call you?', nameNote: 'Everyone will see it. 2 to 14 letters or digits.', nameOk: 'Save', nameNo: 'Cancel', nameBad: 'This name will not work, try another', nameNet: 'No connection, try again later',
-    oldGame: 'GAME UPDATED. RELOAD THE PAGE', nicks: ['COMET', 'METEOR', 'PULSAR', 'QUASAR', 'ORBITER', 'NOVA'],
+    oldGame: 'GAME UPDATED. RELOAD THE PAGE', sending: 'SENDING...', notSent: 'NOT SENT', later: 'WILL SEND WHEN ONLINE', noTicket: 'OFFLINE: NO PLACE IN SCORES', nicks: ['COMET', 'METEOR', 'PULSAR', 'QUASAR', 'ORBITER', 'NOVA'],
     shareTitle: 'Rockball',
   },
 };
@@ -758,6 +830,7 @@ return { ROCK_FRAMES, ROCK_COLOR, rock };
 const $audio = (() => {
 // Короткие синтезированные звуки. Контекст создаётся после первого касания.
 let ac = null, muted = false;
+const context = () => ac;
 const setMuted = (v) => { muted = v; };
 function unlockAudio() {
   try {
@@ -765,6 +838,8 @@ function unlockAudio() {
     if (ac.state === 'suspended') ac.resume();
   } catch { ac = null; }
 }
+// Вкладку спрятали: звук замирает, вернулись: продолжается с того же места
+function quiet(hidden) { try { if (hidden) ac?.suspend(); else ac?.resume(); } catch { /* звук необязателен */ } }
 function tone(freq, dur, { type = 'triangle', vol = 0.1, to = freq, delay = 0 } = {}) {
   if (!ac || muted || !Number.isFinite(freq + to)) return;
   const t = ac.currentTime + delay, osc = ac.createOscillator(), gain = ac.createGain();
@@ -776,7 +851,8 @@ function tone(freq, dur, { type = 'triangle', vol = 0.1, to = freq, delay = 0 } 
   osc.connect(gain).connect(ac.destination);
   osc.start(t); osc.stop(t + dur);
 }
-const SCALE = [0, 2, 4, 7, 9];
+// Ля, си, ре, ми, соль: эти ноты есть в музыке, поэтому звуки попадают ей в тон
+const SCALE = [0, 2, 5, 7, 10];
 const note = (n) => 220 * 2 ** (Math.floor(n / 5) + SCALE[((n % 5) + 5) % 5] / 12);
 
 const sfx = {
@@ -788,23 +864,89 @@ const sfx = {
   buy: () => [2, 5, 9].forEach((n, i) => tone(note(n + 3), 0.18, { delay: i * 0.06, vol: 0.09 })),
   clash: (dead) => { tone(dead ? 130 : 200, dead ? 0.3 : 0.12, { to: 45, type: 'sawtooth', vol: dead ? 0.05 : 0.025 }); },
   smash: () => { tone(320, 0.16, { to: 70, type: 'square', vol: 0.05 }); tone(150, 0.22, { to: 50, vol: 0.12 }); },
+  comet: () => [4, 7, 9, 12, 14].forEach((n, i) => tone(note(n), 0.22, { delay: i * 0.05, vol: 0.09 })),
+  shower: () => [14, 12, 10, 9, 7, 5].forEach((n, i) => tone(note(n), 0.14, { delay: i * 0.07, vol: 0.05 })),
+  spot: () => [7, 9, 7, 9].forEach((n, i) => tone(note(n), 0.16, { delay: i * 0.12, vol: 0.05 })),
+  alarm: () => [0, 1, 2].forEach((i) => tone(440, 0.22, { to: 330, type: 'square', delay: i * 0.45, vol: 0.05 })),
+  bolide: () => tone(900, 1.1, { to: 60, type: 'sawtooth', vol: 0.09 }),
   heal: () => { tone(note(6), 0.12); tone(note(9), 0.2, { delay: 0.08 }); },
   grow: () => { tone(70, 0.7, { to: 420, type: 'sawtooth', vol: 0.05 }); [0, 2, 4, 5, 7].forEach((n, i) => tone(note(n + 5), 0.24, { delay: 0.12 + i * 0.07, vol: 0.09 })); },
   dead: () => { tone(140, 0.9, { to: 24, type: 'sawtooth', vol: 0.15 }); [6, 4, 2, 0].forEach((n, i) => tone(note(n), 0.3, { delay: 0.25 + i * 0.15, vol: 0.08 })); },
   sun: () => [0, 2, 4, 5, 7, 9, 10].forEach((n, i) => tone(note(n + 5), 0.35, { delay: 0.4 + i * 0.11, vol: 0.1 })),
 };
 
-return { setMuted, unlockAudio, sfx };
+return { context, setMuted, unlockAudio, quiet, sfx };
+})();
+const $music = (() => {
+// Музыка: петля из «Mist City» (Section7, CC BY 4.0, изменено), её готовит tools/loop.mjs.
+// Файл грузится отдельно и уже после запуска, поэтому игра открывается так же быстро.
+const BARS = 32, FAST = 2 ** (2 / 12);
+// Файл и его темп. По краям каждого файла лежит запас WRAP секунд той же петли
+const TRACKS = { clean: 130, pixel: 130, fast: 130 * FAST, hard: 130 * FAST };
+const CREDIT = 'https://opengameart.org/content/mist-city';
+const WRAP = 0.2, RETRY = 20;
+const fileOf = (name) => `assets/music/${name}.mp3`;
+const lengthOf = (name) => (BARS * 240) / TRACKS[name];
+// Громкость и срез верха: с трещиной глухо, как сквозь скафандр, в меню и на паузе приглушённо
+function moodOf({ on, scene, cracked = false, paused = false }) {
+  if (!on) return { vol: 0, cut: 1200 };
+  if (paused) return { vol: 0.1, cut: 900 };
+  if (scene === 'end') return { vol: 0.12, cut: 900 };
+  if (scene !== 'play') return { vol: 0.22, cut: 3000 };
+  return { vol: 0.28, cut: cracked ? 700 : 18000 };
+}
+
+function makeMusic(ac, out = ac.destination, name = 'pixel', base = '') {
+  const gain = ac.createGain(), filter = ac.createBiquadFilter();
+  gain.gain.value = 0; filter.type = 'lowpass'; filter.frequency.value = 3000; filter.Q.value = 0.5;
+  filter.connect(gain); gain.connect(out);
+  const ready = {};
+  let want = name, source = null, playing = '', began = 0, vol = -1, cut = -1, busy = false, retryAt = 0;
+
+  async function load(key) {
+    busy = true;
+    try {
+      const res = await fetch(base + fileOf(key));
+      if (!res.ok) throw new Error('нет файла');
+      const bytes = await res.arrayBuffer();
+      // Старый Safari умеет только вариант с функциями, без обещания
+      ready[key] = await new Promise((ok, no) => { ac.decodeAudioData(bytes, ok, no)?.catch?.(no); });
+    } catch { retryAt = ac.currentTime + RETRY; } // без музыки игра работает как обычно
+    busy = false;
+  }
+  function begin(key) {
+    source?.stop();
+    source = ac.createBufferSource();
+    source.buffer = ready[key]; source.loop = true;
+    source.loopStart = WRAP; source.loopEnd = WRAP + lengthOf(key);
+    source.connect(filter); source.start(0, WRAP);
+    playing = key; began = ac.currentTime;
+  }
+  // Зовётся каждый кадр
+  function tick(state) {
+    const t = ac.currentTime, mood = moodOf(state);
+    if (mood.vol !== vol) { vol = mood.vol; gain.gain.cancelScheduledValues(t); gain.gain.setTargetAtTime(vol, t, 0.15); }
+    if (mood.cut !== cut) { cut = mood.cut; filter.frequency.cancelScheduledValues(t); filter.frequency.setTargetAtTime(cut, t, 0.15); }
+    if (!state.on || playing === want) return;
+    if (ready[want]) begin(want); else if (!busy && t >= retryAt) load(want);
+  }
+  tick.choose = (key) => { want = key; retryAt = 0; };
+  tick.at = () => (playing && playing === want ? ((ac.currentTime - began) % lengthOf(playing)) / lengthOf(playing) : -1);
+  return tick;
+}
+
+return { TRACKS, CREDIT, fileOf, lengthOf, moodOf, makeMusic };
 })();
 const $main = (() => {
-const { STAGES, SUN, UPGRADES, needOf, STEP, canDash, dashPart, healNeed, createGame, step, isDanger, bulk, zoomOf } = $engine;
-const { RULES, encode, decode, newTape, tapeStep, pack } = $replay;
+const { STAGES, SUN, UPGRADES, needOf, radiusOf, bolideTier, COMET_DUST, LANE_TIME, STEP, canDash, dashPart, healNeed, createGame, step, isDanger, bulk, zoomOf } = $engine;
+const { RULES, VIEW, encode, decode, newTape, tapeStep, pack } = $replay;
 const { API, ask, newToken } = $net;
 const { TEXT } = $i18n;
 const { drawText, textWidth } = $font;
 const { planet, silhouette, FRAMES, FOE_GALAXY } = $planets;
 const { rock, ROCK_COLOR } = $rocks;
-const { sfx, setMuted, unlockAudio } = $audio;
+const { sfx, setMuted, unlockAudio, context, quiet } = $audio;
+const { makeMusic, CREDIT } = $music;
 
 const MIN_W = 216, MIN_H = 350, TAU = Math.PI * 2;
 const C = {
@@ -834,6 +976,7 @@ const meta = Object.assign({
 }, store.get('meta', {}));
 const saveMeta = () => store.set('meta', meta);
 setMuted(meta.mute);
+meta.music ??= !meta.mute; // кто раньше выключил звук, тому и музыка не нужна
 let T = TEXT[meta.lang];
 const t = (key, ...args) => T[key].replace(/\{(\d)\}/g, (_, i) => args[i]);
 const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -853,7 +996,16 @@ function resize() {
   let seed = 31;
   const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
   stars = Array.from({ length: Math.round((VW * VH) / 520) }, () => ({ x: rnd(), y: rnd(), k: rnd() }));
-  if (game && (game.view.w !== VW || game.view.h !== VH)) { game.view = { w: VW, h: VH }; tape.views.push([tape.steps, VW, VH]); }
+}
+
+// Размер окна влияет на мир и попадает в запись. Пока окно тянут мышью, размеров десятки,
+// поэтому записываем не чаще двух раз в секунду
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const viewNow = () => ({ w: clamp(VW, VIEW.minW, VIEW.max), h: clamp(VH, VIEW.minH, VIEW.max) });
+function syncView() {
+  const v = viewNow(), last = tape.views[tape.views.length - 1];
+  if ((game.view.w === v.w && game.view.h === v.h) || tape.views.length >= VIEW.changes || (last && tape.steps - last[0] < 30)) return;
+  game.view = v; tape.views.push([tape.steps, v.w, v.h]);
 }
 
 // ---------- состояние ----------
@@ -861,7 +1013,7 @@ function resize() {
 let game = null, tape = null, sent = true, screen = 'menu', paused = false, zoom = 1, big = 1, cam = { x: 0, y: 0 }, drift = { x: 0, y: 0 }, acc = 0, now = 0;
 let hot = [], press = null, stick = null, floats = [], sparks = [], ghosts = [], rings = [], shake = 0, freeze = 0, flash = 0;
 let banner = null, toast = null, endAt = 0, record = false, shown = 0, moved = 0, mouse = null, touchMode = matchMedia('(pointer: coarse)').matches, popScale = 0, wantDash = false, banked = 0;
-let ticket = null, ticketAt = 0, asking = false, result = null, tab = 'day', lists = {};
+let ticket = null, ticketAt = 0, asking = false, result = null, tab = 'day', lists = {}, sending = '', outdated = false, music = null;
 const pointer = { x: -99, y: -99 }, keys = new Set();
 addEventListener('resize', resize);
 resize();
@@ -869,15 +1021,17 @@ resize();
 const clearFx = () => { floats = []; sparks = []; ghosts = []; rings = []; shake = 0; freeze = 0; flash = 0; banner = null; stick = null; };
 function start() {
   // Мир для таблицы рекордов выдаёт сервер. Без связи играем в свой, просто без места в таблице
-  const seed = ticket ?? Date.now().toString(36) + Math.random().toString(36).slice(2, 8), view = { w: VW, h: VH };
+  const seed = ticket ?? Date.now().toString(36) + Math.random().toString(36).slice(2, 8), view = viewNow();
   game = createGame({ seed, view, up: meta.up }); tape = newTape(seed, view, meta.up);
-  sent = !ticket; result = null; ticket = null; takeTicket();
+  const offline = !ticket;
+  sent = offline; sending = API && offline ? 'fail' : ''; result = null; ticket = null; takeTicket();
   clearFx();
+  if (API && offline) banner = { text: T.noTicket, color: C.dim, until: now + 3000 };
   zoom = zoomOf(game.stage); big = 1; wantDash = false; banked = 0; cam = { x: 0, y: 0 }; acc = 0; shown = 0; moved = 0; paused = false; endAt = 0; record = false; mouse = null;
   screen = 'play';
   if (game.up.dash && !meta.seenDash) { meta.seenDash = true; saveMeta(); banner = { text: touchMode ? T.hintDashTouch : T.hintDashMouse, color: C.cyan, until: now + 4000 }; }
 }
-function toMenu() { keepRecord(); sendRun(); screen = 'menu'; paused = false; clearFx(); }
+function toMenu() { keepRecord(); sendRun(); screen = 'menu'; paused = false; clearFx(); freshen(); }
 
 // ---------- примитивы ----------
 
@@ -941,6 +1095,16 @@ function react(events) {
       ghosts.push({ mode: 'in', stage: game.stage, dx: e.x - game.x, dy: e.y - game.y, r: e.thing.r, s: e.thing, life: 1 });
     } else if (e.type === 'dash') {
       sfx.dash(); burst(x, y, [C.cyan, '#ffffff'], 18, 70, 0.45);
+    } else if (e.type === 'event') {
+      ({ shower: sfx.shower, comet: sfx.spot, bolide: sfx.alarm })[e.kind]();
+      banner = { text: T[e.kind], color: { shower: C.gold, comet: C.cyan, bolide: C.red }[e.kind], until: now + 2600 };
+    } else if (e.type === 'launch') {
+      sfx.bolide(); if (!reduced) shake = Math.max(shake, 4);
+    } else if (e.type === 'comet') {
+      sfx.comet(); popScale = 1;
+      burst(x, y, [C.cyan, '#ffffff', '#4aa8f0'], 40, 110, 0.9);
+      rings.push({ r: 6, to: 46, life: 1.1, color: C.cyan });
+      floats.push({ text: t('dust', COMET_DUST), x, y: y - 10, life: 1.8, color: C.cyan, scale: 1 });
     } else if (e.type === 'saved') {
       sfx.heal(); banner = { text: T.saved, color: C.green, until: now + 2600 };
       rings.push({ r: 8, to: 70, life: 1.3, color: C.green });
@@ -1010,6 +1174,7 @@ function update(dt) {
   while (acc >= STEP) {
     acc -= STEP;
     if (game.over) continue;
+    syncView();
     // Игрок летит ровно по тому направлению, которое попало в запись
     const code = encode(ix, iy, wantDash), events = step(game, ...decode(code));
     tapeStep(tape, code); wantDash = false;
@@ -1032,15 +1197,18 @@ function drawWorld(dt) {
   const size = (r) => Math.max(2, Math.round(r * zoom));
   let red = false, nearRed = false;
 
+  drawLane();
   // Камни рисуются первыми, чтобы пролетать под планетами
   const order = [...game.things.filter((e) => e.kind === 'rock'), ...game.things.filter((e) => e.kind !== 'rock')];
   for (const e of order) {
     const danger = isDanger(game, e), [x, y] = toScreen(e.x + e.vx * ahead, e.y + e.vy * ahead), r = e.r * zoom * k;
     if (Math.abs(x - CX) > half || x < -r - 4 || y < -r - 4 || x > VW + r + 4 || y > VH + r + 4) {
-      if (danger) edgeMark(x, y, r, e);
+      if (danger || e.kind === 'comet') edgeMark(x, y, r, e, danger ? C.red : C.cyan);
       continue;
     }
     const grow = Math.min(1, (game.time - e.born) / 0.4 + 0.05, e.life ? e.life + 0.1 : 1) * k;
+    if (e.kind === 'comet') { drawComet(e, x, y, size(e.r)); continue; }
+    if (e.meteor || e.bolide) drawTrail(e, x, y, r);
     if (danger) {
       red = true;
       if (Math.hypot(x - CX, y - VH / 2) < 100) nearRed = true;
@@ -1065,13 +1233,56 @@ function drawWorld(dt) {
   if (!game.over) drawPlayer(ahead, k, size);
 }
 
-function edgeMark(x, y, r, e) {
+// Хвост тянется против полёта: у метеора короткий, у болида длинный
+function drawTrail(e, x, y, r) {
+  const v = Math.hypot(e.vx, e.vy) || 1, dx = -e.vx / v, dy = -e.vy / v, n = e.bolide ? 16 : 7, wide = e.bolide ? r * 0.9 : r * 0.5;
+  for (let i = n; i > 0; i--) {
+    const k = 1 - i / (n + 1), d = r * 0.6 + i * (e.bolide ? r * 0.3 : 3), side = reduced ? 0 : (Math.random() - 0.5) * wide * 0.7, w = Math.max(1, wide * 2 * k * (e.bolide ? 0.8 : 0.6));
+    ctx.globalAlpha = k * 0.8;
+    rect(x + dx * d - dy * side - w / 2, y + dy * d + dx * side - w / 2, w, w, k > 0.7 ? '#ffe9a8' : k > 0.4 ? C.gold : '#e0662a');
+  }
+  ctx.globalAlpha = 1;
+}
+function drawComet(e, x, y, r) {
+  const v = Math.hypot(e.vx, e.vy) || 1, dx = -e.vx / v, dy = -e.vy / v;
+  for (let i = 22; i > 0; i--) {
+    const k = 1 - i / 23, side = Math.sin(i * 1.7 + now / 130) * i * 0.35;
+    ctx.globalAlpha = k * 0.9;
+    rect(x + dx * i * 3.2 - dy * side, y + dy * i * 3.2 + dx * side, 1 + k * 3, 1 + k * 3, i % 3 ? '#4aa8f0' : '#e4f7ff');
+  }
+  ctx.globalAlpha = 1;
+  sprite(silhouette(r + 3, '#2a6fb0'), x, y); sprite(silhouette(r + 1, C.cyan), x, y);
+  icon('dust', Math.round(x) - 4, Math.round(y) - 4);
+  dots(x, y, r + 7, 12, C.cyan, now / 400);
+}
+// Линия болида: красная дорожка со стрелками, пока он не прилетел
+function drawLane() {
+  const ev = game.event;
+  if (!ev || ev.kind !== 'bolide' || ev.flying) return;
+  const left = 1 - (game.time - ev.start) / LANE_TIME, half = radiusOf(bolideTier(game)) * zoom * big + 3;
+  const [x, y] = toScreen(ev.x, ev.y), mid = (CX - x) * ev.dx + (VH / 2 - y) * ev.dy, far = Math.hypot(VW, VH) / 2 + 20;
+  const blink = reduced || Math.floor(now / (left < 0.35 ? 70 : 150)) % 2;
+  for (let d = -far; d < far; d += 5) {
+    const px = x + ev.dx * (mid + d), py = y + ev.dy * (mid + d);
+    ctx.globalAlpha = blink ? 0.85 : 0.4;
+    for (const s of [-half, half]) rect(px - ev.dy * s - 1, py + ev.dx * s - 1, 2, 2, C.red);
+  }
+  const run = reduced ? 0 : (now / 9) % 44;
+  ctx.globalAlpha = 0.55;
+  for (let d = -far + run; d < far; d += 44) for (let q = -4; q <= 4; q++) {
+    const back = Math.abs(q) * 2, px = x + ev.dx * (mid + d - back) - ev.dy * q * 2, py = y + ev.dy * (mid + d - back) + ev.dx * q * 2;
+    rect(px - 1, py - 1, 2, 2, C.red);
+  }
+  ctx.globalAlpha = 1;
+}
+
+function edgeMark(x, y, r, e, color) {
   // Красная метка у края предупреждает о теле, которое вот-вот влетит в экран
   const gap = Math.max(-x - r, x - VW - r, -y - r, y - VH - r);
   if (gap > 55 || (game.x - e.x) * e.vx + (game.y - e.y) * e.vy < 0) return;
   const mx = Math.max(3, Math.min(VW - 6, x)), my = Math.max(3, Math.min(VH - 6, y)), side = x < 0 || x > VW, len = Math.round(6 + (1 - gap / 55) * 10);
   ctx.globalAlpha = 0.85;
-  if (side) rect(x < 0 ? 0 : VW - 3, my - len / 2, 3, len, C.red); else rect(mx - len / 2, y < 0 ? 0 : VH - 3, len, 3, C.red);
+  if (side) rect(x < 0 ? 0 : VW - 3, my - len / 2, 3, len, color); else rect(mx - len / 2, y < 0 ? 0 : VH - 3, len, 3, color);
   ctx.globalAlpha = 1;
 }
 
@@ -1162,6 +1373,14 @@ function drawPause() {
   text(T.paused, CX, y, C.text, { align: 'center', scale: 2 });
   button(CX - 80, y + 30, 160, 32, T.resume, () => { paused = false; }, { color: C.go, primary: true, scale: 2 });
   button(CX - 80, y + 70, 160, 22, T.toMenu, toMenu);
+  soundButtons(CX - 80, y + 98, 78, 4);
+  // Лицензия музыки просит назвать автора, дать ссылку и сказать, что трек изменён
+  button(CX - 80, y + 125, 160, 19, T.credit, () => { window.open(CREDIT, '_blank', 'noopener'); }, { color: C.panel });
+  text(T.license, CX, y + 150, C.dim, { align: 'center' });
+}
+function soundButtons(x, y, w, gap) {
+  button(x, y, w, 19, meta.mute ? T.soundOff : T.soundOn, () => { meta.mute = !meta.mute; setMuted(meta.mute); saveMeta(); }, { color: C.panel });
+  button(x + w + gap, y, w, 19, meta.music ? T.musicOn : T.musicOff, () => { meta.music = !meta.music; saveMeta(); }, { color: C.panel });
 }
 
 function drawStageRow(y, reached) {
@@ -1212,10 +1431,10 @@ function drawMenu() {
     text(t('best', meta.best), CX, y + 280, C.gold, { align: 'center' });
     text(t('far', nameOf(meta.far)), CX, y + 292, C.dim, { align: 'center' });
   }
-  button(CX - 80, y + 310, 77, 19, meta.lang === 'ru' ? 'ENGLISH' : 'РУССКИЙ', () => {
+  button(CX - 104, y + 310, 56, 19, meta.lang === 'ru' ? 'ENGLISH' : 'РУССКИЙ', () => {
     meta.lang = meta.lang === 'ru' ? 'en' : 'ru'; T = TEXT[meta.lang]; document.documentElement.lang = meta.lang; saveMeta();
   }, { color: C.panel });
-  button(CX + 3, y + 310, 77, 19, meta.mute ? T.soundOff : T.soundOn, () => { meta.mute = !meta.mute; setMuted(meta.mute); saveMeta(); }, { color: C.panel });
+  soundButtons(CX - 45, y + 310, 73, 3);
 }
 
 // ---------- улучшения ----------
@@ -1245,7 +1464,7 @@ function twoButtons(y) {
   if (!API) return shopButton(CX - 80, y, 160);
   shopButton(CX - 104, y, 102);
   // После партии на кнопке сразу видно место за сегодня
-  const place = screen === 'end' && result?.day?.place, label = place ? t('place', place) : T.scores;
+  const place = screen === 'end' && result?.day?.place, label = place ? t('place', place) : screen === 'end' && sending ? (sending === 'busy' ? T.sending : T.notSent) : T.scores;
   button(CX + 2, y, 102, 22, label, () => openScores(place ? 'day' : tab), { color: place ? '#6b4a12' : C.panel2, ink: C.gold });
 }
 function buy(key) {
@@ -1306,7 +1525,14 @@ async function takeTicket() {
   asking = true;
   const r = await ask({ do: 'ticket', token: player().token });
   asking = false;
-  if (r.seed) { ticket = r.seed; ticketAt = Date.now(); }
+  if (r.seed) { ticket = r.seed; ticketAt = Date.now(); if (r.rules > RULES) { outdated = true; freshen(); } } else setTimeout(takeTicket, 8000);
+}
+// Вышла новая версия: страница обновится сама, но только в меню и один раз
+function freshen() {
+  if (!outdated || screen !== 'menu' || sending === 'busy' || document.querySelector('form')) return;
+  outdated = false;
+  try { if (sessionStorage.getItem('kom.fresh') === String(RULES)) return; sessionStorage.setItem('kom.fresh', String(RULES)); } catch { return; }
+  location.reload();
 }
 const today = () => new Date(Date.now() + 3 * 3600e3).toISOString().slice(0, 10); // день таблицы меняется в полночь по Москве
 async function sendRun() {
@@ -1315,12 +1541,31 @@ async function sendRun() {
   // Слабее своего результата за сегодня не отправляем: место от него не изменится
   if (meta.sent && meta.sent.day === today() && meta.sent.score >= game.score) return;
   const run = game, score = game.score, day = today(), body = { do: 'submit', rules: RULES, ...player(), seed: tape.seed, up: tape.up, view: tape.view, views: tape.views, log: pack(tape.runs), score };
-  let r = await ask(body);
-  if (r.error === 'net' || r.error === 'server') { await new Promise((ok) => setTimeout(ok, 4000)); r = await ask(body); }
-  if (r.error) { if (r.error === 'old') toast = { text: T.oldGame, until: now + 4000 }; return; }
-  meta.sent = { day, score }; saveMeta(); lists = {};
-  if (run === game) result = r;
+  // Запись лежит в браузере, пока сервер её не примет: связь может пропасть, а вкладку могут закрыть
+  const old = store.get('unsent');
+  if (!old || old.day !== day || old.body.score < score) store.set('unsent', { body, day });
+  sending = 'busy';
+  let r = await deliver(body, day);
+  if (r.error === 'net' || r.error === 'server') { await new Promise((ok) => setTimeout(ok, 4000)); r = await deliver(body, day); }
+  if (run === game) { sending = r.error ? 'fail' : ''; if (!r.error) result = r; }
+  if (r.error) toast = { text: r.error === 'old' ? T.oldGame : r.error === 'net' || r.error === 'server' ? T.later : T.notSent, until: now + 4000 };
   if (screen === 'scores') loadScores();
+  if (!r.error) resend();
+  freshen();
+}
+async function deliver(body, day) {
+  const r = await ask(body, 60000);
+  if (r.error === 'net' || r.error === 'server') return r;
+  if (store.get('unsent')?.body.seed === body.seed) store.set('unsent', null);
+  if (!r.error) { if (!(meta.sent?.day === day && meta.sent.score >= body.score)) meta.sent = { day, score: body.score }; saveMeta(); lists = {}; }
+  return r;
+}
+// То, что не ушло в прошлый раз, отправляем при запуске и при возвращении на страницу
+let resending = false;
+async function resend() {
+  const old = store.get('unsent');
+  if (!API || !old || resending || sending === 'busy') return;
+  resending = true; await deliver(old.body, old.day); resending = false;
 }
 async function loadScores() {
   const key = tab;
@@ -1420,7 +1665,7 @@ addEventListener('keyup', (e) => keys.delete(e.code));
 function autoPause() { keys.clear(); stick = null; if (screen === 'play' && !endAt) paused = true; }
 addEventListener('blur', () => keys.clear());
 addEventListener('pagehide', () => { if (screen === 'play') keepRecord(); });
-document.addEventListener('visibilitychange', () => { if (document.hidden) autoPause(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) autoPause(); quiet(document.hidden); });
 
 // ---------- цикл ----------
 
@@ -1471,18 +1716,20 @@ function loop(time) {
   requestAnimationFrame(loop); // сначала следующий кадр, чтобы случайный сбой не остановил игру
   if (screen === 'play' && !paused) update(dt);
   draw(dt);
+  if (!music && meta.music && context()) music = makeMusic(context());
+  music?.({ on: meta.music, scene: screen === 'play' && game.over ? 'end' : screen, stage: game?.stage ?? 0, cracked: screen === 'play' && game.cracked, paused });
 }
 document.documentElement.lang = meta.lang;
 requestAnimationFrame(loop);
-takeTicket();
+takeTicket(); resend();
 // Билет живёт двое суток. Если вкладку долго не закрывали, берём новый
-addEventListener('focus', () => { if (ticket && Date.now() - ticketAt > 24 * 3600e3) ticket = null; takeTicket(); });
+addEventListener('focus', () => { if (ticket && Date.now() - ticketAt > 24 * 3600e3) ticket = null; takeTicket(); resend(); });
 
 // Доступ для проверки в браузере: открыть страницу с #debug
 if (location.hash.includes('debug')) window.debug = {
   get game() { return game; }, get screen() { return screen; }, get paused() { return paused; }, get hot() { return hot; }, get view() { return { VW, VH, S, zoom }; },
   get ticket() { return ticket; }, get tape() { return tape; }, get result() { return result; }, get lists() { return lists; },
-  meta, step, react, isDanger, zoomOf, shareText, keys,
+  get sending() { return sending; }, meta, step, react, isDanger, zoomOf, shareText, keys,
 };
 
 return {  };
