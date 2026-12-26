@@ -280,7 +280,7 @@ function step(g, ix = 0, iy = 0, act = false) {
   g.rot += g.spin * STEP;
 
   const pull = px(g, Math.min(110, PULL * trait.pull * (1 + 0.5 * level(g, 'pull')))), size = bulk(g), eaten = [], smashed = [];
-  let hit = null;
+  let hit = null, split = null;
   for (const e of g.things) {
     e.lock = Math.max(0, e.lock - STEP);
     if (e.life && (e.life -= STEP) <= 0) e.gone = true;
@@ -296,8 +296,9 @@ function step(g, ix = 0, iy = 0, act = false) {
     const dx = g.x - e.x, dy = g.y - e.y, d = hypot(dx, dy) || 1;
     if (isDanger(g, e)) {
       if (g.ram > 0 && !e.bolide && touches(g, e, 0)) {
-        // Таран: рывок разбивает одну опасную планету
-        g.ram = 0; g.safe = Math.max(g.safe, 0.6); smashed.push(e);
+        // Таран бьёт одну планету за рывок. Равная разбивается сразу, а большая сначала трескается
+        g.ram = 0; g.safe = Math.max(g.safe, 0.6);
+        if (e.tier > g.stage && !e.cracked) split = e; else smashed.push(e);
       } else if (g.shield > 0 && !e.bolide && touches(g, e, -px(g, 5))) {
         // От щита отскакивают
         const away = px(g, 95);
@@ -314,6 +315,16 @@ function step(g, ix = 0, iy = 0, act = false) {
   clashes(g, events);
 
   if (hit) return crash(g, hit, events);
+
+  if (split && !split.gone) {
+    // Оба отлетают, как при обычном столкновении: иначе игрок остался бы внутри большой планеты
+    const e = split, dx = g.x - e.x, dy = g.y - e.y, d = hypot(dx, dy) || 1;
+    e.cracked = true; e.safe = 1;
+    shatter(g, e, CRACK_BITS, true);
+    g.vx = (dx / d) * px(g, 150); g.vy = (dy / d) * px(g, 150);
+    e.vx = -(dx / d) * px(g, 30); e.vy = -(dy / d) * px(g, 30);
+    events.push({ type: 'split', x: (g.x + e.x) / 2, y: (g.y + e.y) / 2, tier: e.tier });
+  }
 
   // Планета меньше игрока не впитывается целиком, а разбивается: осколки надо собрать
   for (const e of smashed) {
@@ -492,7 +503,7 @@ const $replay = (() => {
 const { createGame, step, sin, cos, UPGRADES, SKILLS } = $engine;
 
 // Меняйте номер при любой правке правил в engine.js: старые записи иначе не сойдутся
-const RULES = 4;
+const RULES = 5;
 const ANGLES = 128, POWERS = 7, RUN = 31;
 const MAX_STEPS = 60 * 60 * 60; // час игры
 const VIEW = { minW: 216, minH: 350, max: 2600, changes: 40 };
@@ -614,7 +625,7 @@ const TEXT = {
       pull: ['ПРИТЯЖЕНИЕ', 'КАМНИ ЛЕТЯТ К ТЕБЕ ИЗДАЛЕКА', 'ТЯНЕТ ДАЛЬШЕ, ЧЕМ РАНЬШЕ', 'ТЯНЕТ ЕЩЁ ДАЛЬШЕ', 'САМОЕ ДАЛЬНЕЕ ПРИТЯЖЕНИЕ'],
       start: ['СКОРЫЙ СТАРТ', 'НАЧИНАЕШЬ НА ЭТАП КРУПНЕЕ', 'НАЧИНАЕШЬ СРАЗУ ЛУНОЙ', 'НАЧИНАЕШЬ СРАЗУ МАРСОМ'],
       dash: ['РЫВОК', 'СПОСОБНОСТЬ: БРОСОК СКВОЗЬ ОПАСНОСТЬ', 'ПЕРЕЗАРЯЖАЕТСЯ БЫСТРЕЕ', 'ПЕРЕЗАРЯЖАЕТСЯ ЕЩЁ БЫСТРЕЕ'],
-      dash2: ['ДВОЙНОЙ РЫВОК', 'ДВА БРОСКА ПОДРЯД'], ram: ['ТАРАН', 'РЫВОК РАЗБИВАЕТ КРАСНУЮ ПЛАНЕТУ'],
+      dash2: ['ДВОЙНОЙ РЫВОК', 'ДВА БРОСКА ПОДРЯД'], ram: ['ТАРАН', 'РЫВОК РАЗБИВАЕТ КРАСНЫХ. КТО БОЛЬШЕ ТЕБЯ, СО ВТОРОГО УДАРА'],
       heal: ['ЛЕЧЕНИЕ', 'ТРЕЩИНА ЗАТЯГИВАЕТСЯ БЫСТРЕЕ', 'ЗАТЯГИВАЕТСЯ ЕЩЁ БЫСТРЕЕ', 'ЗАТЯГИВАЕТСЯ СОВСЕМ БЫСТРО'],
       life: ['ЗАПАСНАЯ ЖИЗНЬ', 'ПЕРЕЖИВЁШЬ ГИБЕЛЬ', 'ПЕРЕЖИВЁШЬ ГИБЕЛЬ ДВАЖДЫ'],
       shield: ['ЩИТ', 'СПОСОБНОСТЬ: 3 СЕКУНДЫ КРАСНЫЕ НЕ СТРАШНЫ'], spikes: ['КОЛЮЧИЙ ЩИТ', 'КТО УДАРИЛСЯ О ЩИТ, РАЗБИВАЕТСЯ'],
@@ -652,7 +663,7 @@ const TEXT = {
       pull: ['PULL', 'ROCKS FLY TO YOU FROM AFAR', 'PULLS FROM FARTHER AWAY', 'EVEN FARTHER', 'THE FARTHEST PULL'],
       start: ['HEAD START', 'START ONE STAGE BIGGER', 'START AS THE MOON', 'START AS MARS'],
       dash: ['DASH', 'ABILITY: LEAP RIGHT THROUGH DANGER', 'RECHARGES FASTER', 'RECHARGES EVEN FASTER'],
-      dash2: ['DOUBLE DASH', 'TWO LEAPS IN A ROW'], ram: ['RAM', 'YOUR DASH SMASHES A RED PLANET'],
+      dash2: ['DOUBLE DASH', 'TWO LEAPS IN A ROW'], ram: ['RAM', 'YOUR DASH SMASHES RED ONES. BIGGER ONES TAKE TWO HITS'],
       heal: ['HEALING', 'CRACKS HEAL FASTER', 'HEAL EVEN FASTER', 'HEAL REALLY FAST'],
       life: ['SPARE LIFE', 'SURVIVE ONE DEATH', 'SURVIVE TWO DEATHS'],
       shield: ['SHIELD', 'ABILITY: RED ONES CANNOT HURT YOU FOR 3 SECONDS'], spikes: ['SPIKY SHIELD', 'WHOEVER HITS THE SHIELD SHATTERS'],
@@ -1363,6 +1374,9 @@ function react(events) {
       if (e.ram) { burst(x, y, [C.red, C.gold, '#ffffff'], 40, 150, 0.8); rings.push({ r: 6, to: 60, life: 1, color: C.cyan }); }
       burst(x, y, [tintOf(e.tier), '#ffffff'], 22, 90, 0.5);
       rings.push({ r: 4, to: 26, life: 0.7, color: tintOf(e.tier) });
+    } else if (e.type === 'split') {
+      sfx.smash(); if (!reduced) shake = Math.max(shake, 6);
+      burst(x, y, [tintOf(e.tier), '#ffffff', C.gold], 20, 100, 0.5); rings.push({ r: 4, to: 34, life: 0.8, color: C.gold });
     } else if (e.type === 'clash') {
       if (x < -20 || y < -20 || x > VW + 20 || y > VH + 20) continue;
       sfx.clash(e.dead);
