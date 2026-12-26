@@ -78,6 +78,11 @@ const RUSH = 190;                 // предел прибавки к скоро
 // и ещё быстрее с двадцать пятой: полное древо на широком экране иначе живёт почти 20 минут
 const RUSH_FROM = 20, RUSH_MORE = 9, RUSH_LAST = 35, RUSH_LAST_MORE = 14;
 const rushOf = (stage) => Math.min(RUSH, stage * 6 + Math.max(0, stage - SUN) * 5) + Math.max(0, stage - RUSH_FROM) * RUSH_MORE + Math.max(0, stage - RUSH_LAST) * RUSH_LAST_MORE;
+// Чем быстрее планеты, тем больше их проносится за секунду. Поэтому с десятой галактики их
+// становится меньше ровно во столько раз, во сколько они ускорились, зато целятся они точнее
+const paceOf = (stage) => 20 + rushOf(stage);
+const calmOf = (stage) => (stage <= RUSH_FROM ? 1 : paceOf(RUSH_FROM) / paceOf(stage));
+const missOf = (stage) => (stage <= RUSH_FROM ? Math.max(0.45, 1.2 - Math.max(0, stage - SUN) * 0.07) : Math.max(0.3, 0.45 - (stage - RUSH_FROM) * 0.02));
 // Улучшения за звёздную пыль: цена каждого уровня. Без них сложность эталонная
 const UPGRADES = { pull: [40, 120, 300, 600], dash: [60, 250, 600], heal: [50, 200, 450], life: [200, 700], start: [80, 300, 700], ram: [1400], shield: [900], pulse: [400, 1300],
   dash2: [2200], spikes: [1800], moon: [700, 2000], slow: [900, 1900], slot: [2500],
@@ -181,7 +186,7 @@ function addThing(g, danger, first) {
     const tier = Math.min(g.stage < SUN ? SUN : Infinity, g.stage + (roll < 0.66 ? 0 : roll < 0.92 || g.stage === 0 || (g.stage >= SUN && roll < 0.98) ? 1 : 2));
     // Летят примерно в сторону игрока, но с промахом, чтобы можно было увернуться
     // и чем дальше после Солнца, тем точнее целятся
-    const miss = Math.max(0.45, 1.2 - Math.max(0, g.stage - SUN) * 0.07);
+    const miss = missOf(g.stage);
     const dir = a + Math.PI + between(g, -miss, miss), v = px(g, between(g, 13, 27) + rushOf(g.stage)) / (1 + (tier - g.stage) * 0.35);
     Object.assign(e, { kind: 'body', tier, r: radiusOf(tier), vx: cos(dir) * v, vy: sin(dir) * v });
   } else {
@@ -205,7 +210,7 @@ function populate(g, first = false) {
   let guests = 0;
   for (const e of g.things) if (isGuest(e)) guests++; else if (isDanger(g, e)) danger++;
   let food = g.things.length - danger - guests;
-  const wantFood = foodLimit(g), wantDanger = Math.round(area * thin / DANGER_AREA[Math.min(g.stage, DANGER_AREA.length - 1)]);
+  const wantFood = foodLimit(g), wantDanger = Math.round(area * thin * calmOf(g.stage) / DANGER_AREA[Math.min(g.stage, DANGER_AREA.length - 1)]);
   for (let i = 0; first && i < NEAR_FOOD; i++, food++) addThing(g, false, 'near');
   while (food++ < wantFood) addThing(g, false, first);
   while (danger++ < wantDanger) {
@@ -584,7 +589,7 @@ const $replay = (() => {
 const { createGame, step, sin, cos, UPGRADES, skillsIn } = $engine;
 
 // Меняйте номер при любой правке правил в engine.js: старые записи иначе не сойдутся
-const RULES = 6;
+const RULES = 7;
 const ANGLES = 128, POWERS = 7, RUN = 31;
 const MAX_STEPS = 60 * 60 * 60; // час игры
 const VIEW = { minW: 216, minH: 350, max: 2600, changes: 40 };
