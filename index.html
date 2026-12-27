@@ -137,9 +137,20 @@ const readyPart = (g, skill = g.skills[0]) => (g.waits[skill] <= 0 ? 1 : full(g,
 const slowOf = (g) => (g.slow > 0 ? 1 - (1 - SLOW_PACE) * Math.min(1, g.slow / 0.5) : 1);
 const moonsOf = (g) => Array.from({ length: level(g, 'moon') }, (_, i) => { const a = g.orbit + (i * Math.PI * 2) / level(g, 'moon'); return [g.x + cos(a) * px(g, MOON_ORBIT), g.y + sin(a) * px(g, MOON_ORBIT)]; });
 // Сколько камней затягивает трещину: 5 в начале и 19 на Юпитере
+// Доля купленного древа от 0 до 1. Чем она больше, тем раньше красные разгоняются и тем труднее залечить
+// трещину: иначе с полным древом первые двадцать этапов нельзя проиграть, даже стоя на месте
+const NODES_ALL = Object.values(UPGRADES).reduce((a, l) => a + l.length, 0);
+const powerOf = (up) => Object.values(up).reduce((a, n) => a + n, 0) / NODES_ALL;
+const HEAL_POWER = 3, GROW_HEAL = 8, SAFE_LESS = 0.6, AHEAD = 10, WAVE_LESS = 0.6;
+// К 28-му этапу всё это сходит на нет: дальше игра и так опасна
+const FADE_FROM = 20, FADE_TO = 28;
+const pressOf = (g) => g.power * Math.max(0, Math.min(1, (FADE_TO - g.stage) / (FADE_TO - FADE_FROM)));
+const paceStage = (g) => (g.stage < RUSH_FROM ? Math.min(RUSH_FROM, g.stage + AHEAD * pressOf(g)) : g.stage);
+// Чем быстрее красные, тем их меньше, чтобы на экране их было столько же
+const sparse = (g) => paceOf(g.stage) / paceOf(paceStage(g));
 // Дальше 37-го этапа трещина заживает всё дольше: иначе с полным древом она не успевает стать опасной
 const HEAL_MORE = 6;
-const healNeed = (g) => Math.ceil((needOf(g.stage) + Math.max(0, g.stage - NEED_LAST) * HEAL_MORE) * (0.5 - 0.07 * level(g, 'heal')));
+const healNeed = (g) => Math.ceil((needOf(g.stage) + Math.max(0, g.stage - NEED_LAST) * HEAL_MORE) * (0.5 - 0.07 * level(g, 'heal')) * (1 + HEAL_POWER * pressOf(g)));
 const SWELL = 0.2;         // настолько игрок раздувается к концу этапа
 const SAFE_TIME = 1.7;     // неуязвимость после удара, секунд
 const WAVE_TIME = 5, WAVE_GAP = 0.3; // после перехода новые опасные тела прилетают по одному, а не стеной
@@ -212,7 +223,7 @@ const px = (g, v) => v / zoomOf(g.stage);
 
 function createGame({ seed, view = { w: 216, h: 400 }, up = {} }) {
   const g = {
-    rng: hashSeed(seed), time: 0, nextId: 1, stage: up.start ?? 0, up: { ...up }, lives: up.life ?? 0, dust: 0, skills: skillsIn(up), waits: { dash: 0, pulse: 0, shield: 0, slow: 0, hole: 0, bait: 0 }, ram: 0, shield: 0, slow: 0, orbit: 0, hole: null, bait: null, embers: [], rush: 0, streak: 0, lastEat: -9, got: 0, total: 0, score: 0, hits: 0, charge: 0, mendAt: 0,
+    rng: hashSeed(seed), power: powerOf(up), crackAt: 0, grownAt: -9, time: 0, nextId: 1, stage: up.start ?? 0, up: { ...up }, lives: up.life ?? 0, dust: 0, skills: skillsIn(up), waits: { dash: 0, pulse: 0, shield: 0, slow: 0, hole: 0, bait: 0 }, ram: 0, shield: 0, slow: 0, orbit: 0, hole: null, bait: null, embers: [], rush: 0, streak: 0, lastEat: -9, got: 0, total: 0, score: 0, hits: 0, charge: 0, mendAt: 0,
     x: 0, y: 0, vx: 0, vy: 0, rot: 0, spin: 0.6, stones: [], cracked: false, healed: 0, safe: 0,
     things: [], over: false, view, waveEnd: 0, nextFoe: 0,
     event: null, nextEvent: EVENT_FIRST[up.often ?? 0], lastEvent: '', boss: null, met: 0, nextPrey: 0,
@@ -237,8 +248,8 @@ function addThing(g, danger, first) {
     const tier = Math.min(g.stage < SUN ? SUN : Infinity, g.stage + (roll < 0.66 ? 0 : roll < 0.92 || g.stage === 0 || (g.stage >= SUN && roll < 0.98) ? 1 : 2));
     // Летят примерно в сторону игрока, но с промахом, чтобы можно было увернуться
     // и чем дальше после Солнца, тем точнее целятся
-    const miss = missOf(g.stage);
-    const dir = a + Math.PI + between(g, -miss, miss), v = px(g, between(g, 13, 27) + rushOf(g.stage)) / (1 + (tier - g.stage) * 0.35);
+    const miss = missOf(paceStage(g));
+    const dir = a + Math.PI + between(g, -miss, miss), v = px(g, between(g, 13, 27) + rushOf(paceStage(g))) / (1 + (tier - g.stage) * 0.35);
     Object.assign(e, { kind: 'body', tier, r: radiusOf(tier), vx: cos(dir) * v, vy: sin(dir) * v });
   } else {
     const v = px(g, between(g, 0, 9)), dir = rand(g) * 6.28;
@@ -261,7 +272,7 @@ function populate(g, first = false) {
   let guests = 0;
   for (const e of g.things) if (isGuest(e)) guests++; else if (isDanger(g, e)) danger++;
   let food = g.things.length - danger - guests;
-  const wantFood = foodLimit(g), wantDanger = g.boss ? 0 : Math.round(area * thin * calmOf(g.stage) / DANGER_AREA[Math.min(g.stage, DANGER_AREA.length - 1)]);
+  const wantFood = foodLimit(g), wantDanger = g.boss ? 0 : Math.round(area * thin * calmOf(g.stage) * sparse(g) / DANGER_AREA[Math.min(g.stage, DANGER_AREA.length - 1)]);
   for (let i = 0; first && i < NEAR_FOOD; i++, food++) addThing(g, false, 'near');
   while (food++ < wantFood) addThing(g, false, first);
   while (danger++ < wantDanger) {
@@ -349,7 +360,7 @@ function fight(g, events, pace) {
   let b = g.boss;
   if (!b) {
     const n = bossDue(g);
-    if (n < 0 || g.event || g.time < g.waveEnd - WAVE_TIME + 2) return;
+    if (n < 0 || g.event || g.time < g.grownAt + 2) return;
     const a = rand(g) * Math.PI * 2, far = reachOf(g) * 1.1, hp = BOSS_HP + BOSS_HP_MORE * Math.floor(n / 2);
     g.met = n + 1;
     b = g.boss = { boss: true, n, kind: BOSSES[n % BOSSES.length], x: g.x + cos(a) * far, y: g.y + sin(a) * far, vx: 0, vy: 0, dx: 0, dy: 1, hp, max: hp, safe: 0, act: 'in', t: 4, turn: 0, age: 0, shots: 0, hidden: false, r: 0, far: 0 };
@@ -838,7 +849,7 @@ function crash(g, e, events) {
     if (level(g, 'wave')) { blast(g, g.x, g.y, WAVE_REACH, events); events.push({ type: 'wave' }); }
   }
   g.stones = []; g.got = 0; g.streak = 0;
-  g.cracked = true; g.healed = 0; g.safe = saved ? SAFE_TIME * 2 : SAFE_TIME;
+  g.cracked = true; g.crackAt = g.time; g.healed = 0; g.safe = saved ? SAFE_TIME * 2 : SAFE_TIME;
   g.vx = (dx / d) * px(g, 150); g.vy = (dy / d) * px(g, 150);
   if (!e.bolide) { e.vx = -(dx / d) * px(g, 30); e.vy = -(dy / d) * px(g, 30); }
   return events;
@@ -848,8 +859,10 @@ function grow(g, events) {
   const from = g.stage, before = g.things;
   g.score += 100 * (g.stage + 1);
   g.dust += STAGE_DUST;
-  g.stage++; g.stones = []; g.got = 0; g.cracked = false; g.safe = Math.max(2.2, g.shield);
-  g.waveEnd = g.time + WAVE_TIME; g.nextFoe = g.time + WAVE_GAP;
+  g.stage++; g.stones = []; g.got = 0; g.safe = Math.max(2.2 * (1 - SAFE_LESS * pressOf(g)), g.shield);
+  // Рост затягивает трещину, но с большим древом он так част, что свежая остаётся
+  if (g.time - g.crackAt >= GROW_HEAL * pressOf(g)) g.cracked = false;
+  g.grownAt = g.time; g.waveEnd = g.time + WAVE_TIME * (1 - WAVE_LESS * pressOf(g)); g.nextFoe = g.time + WAVE_GAP;
   // Масштаб сменился, но на экране всё должно остаться на своих местах и лететь
   // с прежней скоростью: растягиваем мир во столько же раз, во сколько отъехала камера
   const stretch = zoomOf(from) / zoomOf(g.stage);
@@ -972,7 +985,7 @@ const $replay = (() => {
 const { createGame, step, sin, cos, UPGRADES, skillsIn } = $engine;
 
 // Меняйте номер при любой правке правил в engine.js: старые записи иначе не сойдутся
-const RULES = 13;
+const RULES = 14;
 const ANGLES = 128, POWERS = 7, RUN = 31;
 const MAX_STEPS = 60 * 60 * 60; // час игры
 const VIEW = { minW: 216, minH: 350, max: 2600, changes: 40 };
@@ -1078,7 +1091,7 @@ return { API, ask, newToken };
 })();
 const $i18n = (() => {
 // Номер версии в углу меню. Должен совпадать с package.json, за этим следит тест
-const VERSION = '0.15';
+const VERSION = '0.16';
 const TEXT = {
   ru: {
     title: 'КОСМОКОМ', tagline: 'ИЗ КАМЕШКА В ГАЛАКТИКУ', play: 'ИГРАТЬ', again: 'ЕЩЁ РАЗ', resume: 'ПРОДОЛЖИТЬ',
@@ -1887,10 +1900,15 @@ const $music = (() => {
 const BARS = 32, FAST = 2 ** (2 / 12);
 // Файл и его темп. По краям каждого файла лежит запас WRAP секунд той же петли
 const TRACKS = { clean: 130, pixel: 130, fast: 130 * FAST, hard: 130 * FAST };
+// При боссе та же мелодия на ходу ускоряется и грубеет
+const FIGHT = 'hard';
+const FIGHT_VOL = 1.15;
 const CREDIT = 'https://opengameart.org/content/mist-city';
 const WRAP = 0.2, RETRY = 20;
 const fileOf = (name) => `assets/music/${name}.mp3`;
 const lengthOf = (name) => (BARS * 240) / TRACKS[name];
+// Когда ближайшее начало такта: туда и вступает следующая мелодия, поэтому ритм не сбивается
+const nextBar = (now, began, name) => { const bar = lengthOf(name) / BARS; return began + Math.ceil((now + 0.06 - began) / bar) * bar; };
 // Громкость и срез верха: с трещиной глухо, как сквозь скафандр, в меню и на паузе приглушённо
 function moodOf({ on, scene, cracked = false, paused = false }) {
   if (!on) return { vol: 0, cut: 1200 };
@@ -1904,8 +1922,10 @@ function makeMusic(ac, out = ac.destination, name = 'pixel', base = '') {
   const gain = ac.createGain(), filter = ac.createBiquadFilter();
   gain.gain.value = 0; filter.type = 'lowpass'; filter.frequency.value = 3000; filter.Q.value = 0.5;
   filter.connect(gain); gain.connect(out);
-  const ready = {};
-  let want = name, source = null, playing = '', began = 0, vol = -1, cut = -1, busy = false, retryAt = 0;
+  const ready = {}, fader = (v) => { const g = ac.createGain(); g.gain.value = v; g.connect(filter); return g; };
+  const main = fader(1);
+  let want = name, playing = '', began = 0, song = null, vol = -1, cut = -1, busy = false, retryAt = 0;
+  let fight = null;
 
   async function load(key) {
     busy = true;
@@ -1918,28 +1938,47 @@ function makeMusic(ac, out = ac.destination, name = 'pixel', base = '') {
     } catch { retryAt = ac.currentTime + RETRY; } // без музыки игра работает как обычно
     busy = false;
   }
+  const need = (key) => { if (ready[key]) return true; if (!busy && ac.currentTime >= retryAt) load(key); return false; };
+  function play(key, to, at = 0, from = 0) {
+    const src = ac.createBufferSource();
+    src.buffer = ready[key]; src.loop = true;
+    src.loopStart = WRAP; src.loopEnd = WRAP + lengthOf(key);
+    src.connect(to); src.start(at, WRAP + from);
+    return src;
+  }
   function begin(key) {
-    source?.stop();
-    source = ac.createBufferSource();
-    source.buffer = ready[key]; source.loop = true;
-    source.loopStart = WRAP; source.loopEnd = WRAP + lengthOf(key);
-    source.connect(filter); source.start(0, WRAP);
-    playing = key; began = ac.currentTime;
+    song?.stop();
+    song = play(key, main); playing = key; began = ac.currentTime;
+  }
+  const slide = (param, v, t, k) => { param.cancelScheduledValues(t); param.setTargetAtTime(v, t, k); };
+  // Быстрая версия вступает с начала такта и продолжает с того же места мелодии, а обычная ровно тогда стихает
+  function enter() {
+    const t = nextBar(ac.currentTime, began, playing), share = ((t - began) % lengthOf(playing)) / lengthOf(playing), on = fader(FIGHT_VOL);
+    fight = { on, src: play(FIGHT, on, t, share * lengthOf(FIGHT)) };
+    slide(main.gain, 0, t, 0.02);
+  }
+  function leave() {
+    const t = ac.currentTime;
+    slide(fight.on.gain, 0, t, 0.35); fight.src.stop(t + 3);
+    fight = null; slide(main.gain, 1, t, 0.35);
   }
   // Зовётся каждый кадр
   function tick(state) {
-    const t = ac.currentTime, mood = moodOf(state);
-    if (mood.vol !== vol) { vol = mood.vol; gain.gain.cancelScheduledValues(t); gain.gain.setTargetAtTime(vol, t, 0.15); }
-    if (mood.cut !== cut) { cut = mood.cut; filter.frequency.cancelScheduledValues(t); filter.frequency.setTargetAtTime(cut, t, 0.15); }
-    if (!state.on || playing === want) return;
-    if (ready[want]) begin(want); else if (!busy && t >= retryAt) load(want);
+    const t = ac.currentTime, mood = moodOf(state), boss = !!state.boss && state.on;
+    if (mood.vol !== vol) { vol = mood.vol; slide(gain.gain, vol, t, 0.15); }
+    if (mood.cut !== cut) { cut = mood.cut; slide(filter.frequency, cut, t, 0.15); }
+    if (fight && !boss) leave();
+    if (!state.on) return;
+    if (playing !== want) { if (need(want)) begin(want); return; }
+    // Музыка боя грузится заранее, но только у тех, кто до него дошёл
+    if ((boss || state.soon) && need(FIGHT) && boss && !fight) enter();
   }
   tick.choose = (key) => { want = key; retryAt = 0; };
   tick.at = () => (playing && playing === want ? ((ac.currentTime - began) % lengthOf(playing)) / lengthOf(playing) : -1);
   return tick;
 }
 
-return { TRACKS, CREDIT, fileOf, lengthOf, moodOf, makeMusic };
+return { TRACKS, FIGHT, CREDIT, fileOf, lengthOf, nextBar, moodOf, makeMusic };
 })();
 const $main = (() => {
 const { STAGES, SUN, SKILLS, exposed, BOSS_AIM, BOSS_MARK, BOSS_PULL, needOf, radiusOf, bolideTier, COMET_DUST, GOLD_DUST, LANE_TIME, NOVA_TIME, NOVA_REACH, HOLE_TIME, HOLE_REACH, BAIT_TIME, comboOf, tideTime, DOUBLE_TIME, strikeNeed, strikesMax, canStrike, strikeable, STEP, canUse, readyPart, chargesOf, chargesReady, SHIELD_TIME, SLOW_TIME, MOON_ORBIT, MOON_SIZE, moonsOf, healNeed, createGame, step, isDanger, bulk, zoomOf } = $engine;
@@ -2676,7 +2715,7 @@ function drawHud() {
   rect(VW - 18, y + 31, 2, 7, C.text); rect(VW - 14, y + 31, 2, 7, C.text);
 
   let msg = null;
-  if (banner && banner.text === T.saved && now < banner.until) msg = [banner.text, banner.color];
+  if (banner && (banner.text === T.saved || banner.big) && now < banner.until) msg = [banner.text, banner.color, banner.big]; // рост виден и тогда, когда трещина осталась
   else if (game.cracked) msg = [t('cracked', Math.max(1, healNeed(game) - game.healed)), Math.floor(now / 250) % 2 ? C.red : C.gold];
   else if (banner && now < banner.until) msg = [banner.text, banner.color, banner.big];
   else {
@@ -3291,7 +3330,7 @@ function loop(time) {
   if (screen === 'play' && !paused) update(dt);
   draw(dt);
   if (!music && meta.music && context()) music = makeMusic(context());
-  music?.({ on: meta.music, scene: screen === 'play' && game.over ? 'end' : screen, stage: game?.stage ?? 0, cracked: screen === 'play' && game.cracked, paused });
+  music?.({ on: meta.music, scene: screen === 'play' && game.over ? 'end' : screen, stage: game?.stage ?? 0, cracked: screen === 'play' && game.cracked, paused, boss: screen === 'play' && !game.over && !!game.boss, soon: screen === 'play' && game.stage >= 9 });
 }
 document.documentElement.lang = meta.lang;
 requestAnimationFrame(loop);
