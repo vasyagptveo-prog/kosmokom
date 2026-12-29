@@ -2,6 +2,7 @@
 <html lang="ru">
 <head>
 <meta charset="utf-8">
+<script>try { if (localStorage.getItem('kom.version') === 'new') location.replace('new/' + location.hash); } catch { /* память закрыта: остаёмся здесь */ }</script>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
 <meta name="theme-color" content="#070816">
 <title>Космоком: из камешка в галактику</title>
@@ -1091,7 +1092,7 @@ return { API, ask, newToken };
 })();
 const $i18n = (() => {
 // Номер версии в углу меню. Должен совпадать с package.json, за этим следит тест
-const VERSION = '0.16';
+const VERSION = '0.16.1';
 const TEXT = {
   ru: {
     title: 'КОСМОКОМ', tagline: 'ИЗ КАМЕШКА В ГАЛАКТИКУ', play: 'ИГРАТЬ', again: 'ЕЩЁ РАЗ', resume: 'ПРОДОЛЖИТЬ',
@@ -1153,7 +1154,7 @@ const TEXT = {
     scores: 'РЕКОРДЫ', place: 'МЕСТО {0}', today: 'СЕГОДНЯ', always: 'ЗА ВСЁ ВРЕМЯ', loading: 'ЗАГРУЖАЮ...', offline: 'НЕТ СВЯЗИ С ТАБЛИЦЕЙ', nobody: 'ПОКА НИКОГО. БУДЬ ПЕРВЫМ!',
     name: 'ИМЯ: {0}', nameAsk: 'Как вас назвать в таблице?', nameNote: 'Имя увидят все. От 2 до 14 букв или цифр.', nameOk: 'Сохранить', nameNo: 'Отмена', nameBad: 'Такое имя не подойдёт, попробуйте другое', nameNet: 'Нет связи, попробуйте позже',
     oldGame: 'ИГРА ОБНОВИЛАСЬ, ОБНОВИ СТРАНИЦУ', sending: 'ОТПРАВЛЯЮ...', notSent: 'НЕ ОТПРАВЛЕНО', later: 'ОТПРАВЛЮ, КОГДА БУДЕТ СВЯЗЬ', wait: 'СЕКУНДУ...', noTicket: 'НЕТ СВЯЗИ: БЕЗ МЕСТА В ТАБЛИЦЕ', nicks: ['КОМЕТА', 'МЕТЕОР', 'ПУЛЬСАР', 'КВАЗАР', 'СПУТНИК', 'ОРБИТА'],
-    move: 'ПЕРЕНЕСТИ ПРОГРЕСС', moved: 'ПРОГРЕСС ПЕРЕНЕСЁН!', moveTitle: 'Перенос на другое устройство', moveShow: 'Показать код',
+    move: 'ПЕРЕНЕСТИ ПРОГРЕСС', moveShort: 'ПЕРЕНОС', newOn: 'НОВАЯ ВЕРСИЯ: ДА', newOff: 'НОВАЯ ВЕРСИЯ: НЕТ', newStart: 'РЕКОРДЫ ЗДЕСЬ С НУЛЯ', oldSafe: 'СТАРЫЙ ПРОГРЕСС НА МЕСТЕ', moved: 'ПРОГРЕСС ПЕРЕНЕСЁН!', moveTitle: 'Перенос на другое устройство', moveShow: 'Показать код',
     moveHow: 'Откройте это окно на другом устройстве и введите код там. Он сработает один раз в ближайшие 10 минут. Не показывайте его никому.',
     moveAsk: 'Или введите код с другого устройства', moveNote: 'Переедут пыль, древо, рекорд и имя. Из двух сохранений останется лучшее.', moveGo: 'Забрать', moveClose: 'Закрыть', moveBad: 'Код не подошёл или устарел. Получите новый.', moveNet: 'Нет связи, попробуйте позже',
     shareTitle: 'Космоком',
@@ -1217,7 +1218,7 @@ const TEXT = {
     scores: 'SCORES', place: 'PLACE {0}', today: 'TODAY', always: 'ALL TIME', loading: 'LOADING...', offline: 'NO CONNECTION TO SCORES', nobody: 'NOBODY YET. BE THE FIRST!',
     name: 'NAME: {0}', nameAsk: 'What should we call you?', nameNote: 'Everyone will see it. 2 to 14 letters or digits.', nameOk: 'Save', nameNo: 'Cancel', nameBad: 'This name will not work, try another', nameNet: 'No connection, try again later',
     oldGame: 'GAME UPDATED. RELOAD THE PAGE', sending: 'SENDING...', notSent: 'NOT SENT', later: 'WILL SEND WHEN ONLINE', wait: 'ONE MOMENT...', noTicket: 'OFFLINE: NO PLACE IN SCORES', nicks: ['COMET', 'METEOR', 'PULSAR', 'QUASAR', 'ORBITER', 'NOVA'],
-    move: 'MOVE PROGRESS', moved: 'PROGRESS MOVED!', moveTitle: 'Move to another device', moveShow: 'Show code',
+    move: 'MOVE PROGRESS', moveShort: 'TRANSFER', newOn: 'NEW VERSION: ON', newOff: 'NEW VERSION: OFF', newStart: 'RECORDS START FROM ZERO HERE', oldSafe: 'YOUR OLD PROGRESS IS SAFE', moved: 'PROGRESS MOVED!', moveTitle: 'Move to another device', moveShow: 'Show code',
     moveHow: 'Open this window on the other device and enter the code there. It works once within 10 minutes. Do not show it to anyone.',
     moveAsk: 'Or enter a code from another device', moveNote: 'Dust, upgrades, best score and name will move. The better of the two saves is kept.', moveGo: 'Get it', moveClose: 'Close', moveBad: 'Wrong or expired code. Get a new one.', moveNet: 'No connection, try again later',
     shareTitle: 'Rockball',
@@ -2819,6 +2820,11 @@ function drawEnd() {
   button(CX + 3, y + 294, 77, 20, T.toMenu, toMenu);
 }
 
+// Переключатель версий. Выбор запоминается, а прогресс и рекорды у каждой версии свои
+function switchVersion() {
+  try { localStorage.setItem('kom.version', 'new'); } catch { /* память закрыта: просто перейдём */ }
+  location.href = 'new/' + location.hash;
+}
 function drawMenu() {
   const y = Math.floor((VH - MIN_H) / 2), cy = y + 111, cycle = reduced ? 9 : (now / 420) % 17, n = Math.floor(cycle), spin = now / 1600;
   text(T.title, CX, y + 22, C.gold, { scale: 4, align: 'center', shadow: '#7a4b12' });
@@ -2846,7 +2852,10 @@ function drawMenu() {
     meta.lang = meta.lang === 'ru' ? 'en' : 'ru'; T = TEXT[meta.lang]; document.documentElement.lang = meta.lang; saveMeta();
   }, { color: C.panel });
   soundButtons(CX - 45, y + 310, 73, 3);
-  if (API) button(CX - 104, y + 331, 208, 17, T.move, moveProgress, { color: C.panel, ink: C.cyan });
+  if (API) {
+    button(CX - 104, y + 331, 130, 17, T.newOff, switchVersion, { color: '#6b4a12', ink: '#ffd98a' });
+    button(CX + 29, y + 331, 75, 17, T.moveShort, moveProgress, { color: C.panel, ink: C.cyan });
+  }
   // Номер версии в углу, если там его не закроют кнопки
   if (VH - 12 > y + 348 || VW - 4 - textWidth('V' + VERSION) > CX + 106) text('V' + VERSION, VW - 4, VH - 11, C.dim, { align: 'right' });
 }
