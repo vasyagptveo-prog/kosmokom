@@ -1190,11 +1190,8 @@ const { UPGRADES, tidy } = $engine;
 const { MEDALS, STATS } = $medals;
 
 const count = (v, max = 1e9) => (Number.isSafeInteger(v) && v > 0 ? Math.min(v, max) : 0);
-// Старое древо больше не действует: вся потраченная на него пыль возвращается, но только один раз.
-// Сами покупки остаются в сохранении, чтобы ничего не потерять
-const refund = (save) => (save.path ? 0 : Object.entries(UPGRADES).reduce((sum, [key, costs]) => sum + costs.slice(0, count(save.up?.[key], costs.length)).reduce((a, b) => a + b, 0), 0));
-// Что новая версия берёт из сохранения прежней. Рекорд, этап и ключ игрока у неё свои
-const CARRY = ['lang', 'mute', 'music', 'name', 'dust', 'up', 'open', 'path', 'stat', 'medals', 'seenRed'];
+// Прогресс у версий не пересекается: из прежней берутся только язык, звук и имя
+const CARRY = ['lang', 'mute', 'music', 'name'];
 function carry(old) {
   const got = {};
   if (!old || typeof old !== 'object') return got;
@@ -1202,8 +1199,11 @@ function carry(old) {
   if (old.best > 0) got.veteran = true;
   return got;
 }
-function packSave({ path, open, token, name, up, dust, best, far, skill, skill2, sent, stat, medals }) {
-  return JSON.stringify({ path, open, token, name, up, dust, best, far, skill, skill2, sent, stat, medals });
+// Первые дни (0.17 и 0.17.1) новая версия брала из прежней пыль и ачивки. Такое сохранение один раз
+// начинается заново, а рекорд, набранный уже в новой, остаётся
+const ownStart = (save) => (save.own || !save.veteran ? { own: true } : { own: true, dust: 0, open: [], up: {}, stat: {}, medals: [] });
+function packSave({ open, token, name, up, dust, best, far, skill, skill2, sent, stat, medals }) {
+  return JSON.stringify({ open, token, name, up, dust, best, far, skill, skill2, sent, stat, medals });
 }
 // Присланному не верим на слово: берём только понятные поля. Из двух сохранений остаётся лучшее,
 // поэтому перенос ничего не отнимает. На негодные данные отвечает null
@@ -1221,14 +1221,14 @@ function mergeSave(mine, text) {
   const pick = (theirs, own) => (typeof theirs === 'string' && up[theirs] ? theirs : own);
   const sent = o.sent && /^\d{4}-\d\d-\d\d$/.test(o.sent.day) && count(o.sent.score) ? { day: o.sent.day, score: o.sent.score } : null;
   return {
-    path: true, open: tidy([...(mine.open ?? []), ...(Array.isArray(o.open) ? o.open : [])]), token: o.token, up, sent, stat, medals: MEDALS.map((m) => m.key).filter((key) => got.includes(key) || mine.medals?.includes(key)),
+    open: tidy([...(mine.open ?? []), ...(Array.isArray(o.open) ? o.open : [])]), token: o.token, up, sent, stat, medals: MEDALS.map((m) => m.key).filter((key) => got.includes(key) || mine.medals?.includes(key)),
     name: typeof o.name === 'string' && /^[A-ZА-ЯЁ0-9 -]{2,14}$/.test(o.name) ? o.name : mine.name,
     skill: pick(o.skill, mine.skill), skill2: pick(o.skill2, mine.skill2),
-    dust: Math.max(mine.dust, count(o.dust) + refund(o)), best: Math.max(mine.best, count(o.best)), far: Math.max(mine.far, count(o.far, 999)),
+    dust: Math.max(mine.dust, count(o.dust)), best: Math.max(mine.best, count(o.best)), far: Math.max(mine.far, count(o.far, 999)),
   };
 }
 
-return { refund, carry, packSave, mergeSave };
+return { carry, ownStart, packSave, mergeSave };
 })();
 const $replay = (() => {
 // Запись партии: какой мир, какие улучшения и куда вели палец на каждом шаге.
@@ -1346,7 +1346,7 @@ return { API, ask, newToken };
 })();
 const $i18n = (() => {
 // Номер версии в углу меню. Должен совпадать с package.json, за этим следит тест
-const VERSION = '0.17.1';
+const VERSION = '0.17.2';
 const TEXT = {
   ru: {
     title: 'КОСМОКОМ', tagline: 'ИЗ КАМЕШКА В ГАЛАКТИКУ', play: 'ИГРАТЬ', again: 'ЕЩЁ РАЗ', resume: 'ПРОДОЛЖИТЬ',
@@ -1375,7 +1375,7 @@ const TEXT = {
     smashIt: 'РАЗБЕЙ!',
     // Подарки на одну партию: название и что он даёт. У пары своё название и своё описание
     offer: 'ВЫБЕРИ ПУТЬ: НАЖМИ НА КАМЕНЬ', pairMark: 'ПАРА!', buddyDead: 'БЛИЗНЕЦ СПАС ТЕБЯ!', shell: 'ПАНЦИРЬ ВЫДЕРЖАЛ!', crustBack: 'ПАНЦИРЬ СНОВА ЦЕЛ',
-    refunded: 'ПЫЛЬ ЗА СТАРОЕ ДРЕВО ВЕРНУЛАСЬ: {0}', nowOpen: 'ТЕПЕРЬ ОН ПОПАДАЕТСЯ В ПОЛЁТЕ', toStone: 'ДО НОВОГО КАМНЯ {0}', stoneReady: 'ХВАТАЕТ НА КАМЕНЬ',
+    nowOpen: 'ТЕПЕРЬ ОН ПОПАДАЕТСЯ В ПОЛЁТЕ', toStone: 'ДО НОВОГО КАМНЯ {0}', stoneReady: 'ХВАТАЕТ НА КАМЕНЬ',
     path: 'МОЙ ПУТЬ', pathTitle: 'ПУТЬ ПО ГАЛАКТИКЕ', pathHint: 'НАЖМИ НА УЗЕЛ. ПУТЬ ВЫБИРАЮТ В ПОЛЁТЕ', superMark: 'СУПЕРФОРМА', pathLast: 'ВЗЯТО В ПРОШЛОЙ ПАРТИИ', pathNew: 'ЕЩЁ НИ РАЗУ НЕ ВЗЯТО',
     arms: ['РЫВОК', 'ЗАЩИТА', 'РОСТ', 'ЭНЕРГИЯ'],
     gifts: {
@@ -1421,7 +1421,7 @@ const TEXT = {
     scores: 'РЕКОРДЫ', place: 'МЕСТО {0}', today: 'СЕГОДНЯ', always: 'ЗА ВСЁ ВРЕМЯ', loading: 'ЗАГРУЖАЮ...', offline: 'НЕТ СВЯЗИ С ТАБЛИЦЕЙ', nobody: 'ПОКА НИКОГО. БУДЬ ПЕРВЫМ!',
     name: 'ИМЯ: {0}', nameAsk: 'Как вас назвать в таблице?', nameNote: 'Имя увидят все. От 2 до 14 букв или цифр.', nameOk: 'Сохранить', nameNo: 'Отмена', nameBad: 'Такое имя не подойдёт, попробуйте другое', nameNet: 'Нет связи, попробуйте позже',
     oldGame: 'ИГРА ОБНОВИЛАСЬ, ОБНОВИ СТРАНИЦУ', sending: 'ОТПРАВЛЯЮ...', notSent: 'НЕ ОТПРАВЛЕНО', later: 'ОТПРАВЛЮ, КОГДА БУДЕТ СВЯЗЬ', wait: 'СЕКУНДУ...', noTicket: 'НЕТ СВЯЗИ: БЕЗ МЕСТА В ТАБЛИЦЕ', nicks: ['КОМЕТА', 'МЕТЕОР', 'ПУЛЬСАР', 'КВАЗАР', 'СПУТНИК', 'ОРБИТА'],
-    move: 'ПЕРЕНЕСТИ ПРОГРЕСС', moveShort: 'ПЕРЕНОС', newOn: 'НОВАЯ ВЕРСИЯ: ДА', newOff: 'НОВАЯ ВЕРСИЯ: НЕТ', newStart: 'РЕКОРДЫ ЗДЕСЬ С НУЛЯ', oldSafe: 'СТАРЫЙ ПРОГРЕСС НА МЕСТЕ', moved: 'ПРОГРЕСС ПЕРЕНЕСЁН!', moveTitle: 'Перенос на другое устройство', moveShow: 'Показать код',
+    move: 'ПЕРЕНЕСТИ ПРОГРЕСС', moveShort: 'ПЕРЕНОС', newOn: 'НОВАЯ ВЕРСИЯ: ДА', newOff: 'НОВАЯ ВЕРСИЯ: НЕТ', newStart: 'ЗДЕСЬ ВСЁ С НУЛЯ', oldSafe: 'СТАРЫЙ ПРОГРЕСС НА МЕСТЕ', moved: 'ПРОГРЕСС ПЕРЕНЕСЁН!', moveTitle: 'Перенос на другое устройство', moveShow: 'Показать код',
     moveHow: 'Откройте это окно на другом устройстве и введите код там. Он сработает один раз в ближайшие 10 минут. Не показывайте его никому.',
     moveAsk: 'Или введите код с другого устройства', moveNote: 'Переедут пыль, древо, рекорд и имя. Из двух сохранений останется лучшее.', moveGo: 'Забрать', moveClose: 'Закрыть', moveBad: 'Код не подошёл или устарел. Получите новый.', moveNet: 'Нет связи, попробуйте позже',
     shareTitle: 'Космоком',
@@ -1452,7 +1452,7 @@ const TEXT = {
     bossHow: 'GRAB ROCKS AND STRIKE IT', bossLife: 'VICTORY! PLUS ONE LIFE', bossDead: 'VICTORY!', bossGone: 'IT GOT AWAY. SEE YOU SOON!',
     smashIt: 'SMASH!',
     offer: 'PICK A PATH: TAP A ROCK', pairMark: 'PAIR!', buddyDead: 'YOUR TWIN SAVED YOU!', shell: 'THE SHELL HELD!', crustBack: 'THE SHELL IS BACK',
-    refunded: 'DUST FOR THE OLD TREE IS BACK: {0}', nowOpen: 'YOU CAN MEET IT IN FLIGHT NOW', toStone: '{0} TO A NEW STONE', stoneReady: 'ENOUGH FOR A STONE',
+    nowOpen: 'YOU CAN MEET IT IN FLIGHT NOW', toStone: '{0} TO A NEW STONE', stoneReady: 'ENOUGH FOR A STONE',
     path: 'MY PATH', pathTitle: 'GALAXY PATH', pathHint: 'TAP A NODE. YOU PICK THEM IN FLIGHT', superMark: 'SUPER FORM', pathLast: 'TAKEN IN YOUR LAST RUN', pathNew: 'NEVER TAKEN YET',
     arms: ['DASH', 'DEFENCE', 'GROWTH', 'ENERGY'],
     gifts: {
@@ -1497,7 +1497,7 @@ const TEXT = {
     scores: 'SCORES', place: 'PLACE {0}', today: 'TODAY', always: 'ALL TIME', loading: 'LOADING...', offline: 'NO CONNECTION TO SCORES', nobody: 'NOBODY YET. BE THE FIRST!',
     name: 'NAME: {0}', nameAsk: 'What should we call you?', nameNote: 'Everyone will see it. 2 to 14 letters or digits.', nameOk: 'Save', nameNo: 'Cancel', nameBad: 'This name will not work, try another', nameNet: 'No connection, try again later',
     oldGame: 'GAME UPDATED. RELOAD THE PAGE', sending: 'SENDING...', notSent: 'NOT SENT', later: 'WILL SEND WHEN ONLINE', wait: 'ONE MOMENT...', noTicket: 'OFFLINE: NO PLACE IN SCORES', nicks: ['COMET', 'METEOR', 'PULSAR', 'QUASAR', 'ORBITER', 'NOVA'],
-    move: 'MOVE PROGRESS', moveShort: 'TRANSFER', newOn: 'NEW VERSION: ON', newOff: 'NEW VERSION: OFF', newStart: 'RECORDS START FROM ZERO HERE', oldSafe: 'YOUR OLD PROGRESS IS SAFE', moved: 'PROGRESS MOVED!', moveTitle: 'Move to another device', moveShow: 'Show code',
+    move: 'MOVE PROGRESS', moveShort: 'TRANSFER', newOn: 'NEW VERSION: ON', newOff: 'NEW VERSION: OFF', newStart: 'EVERYONE STARTS FROM ZERO HERE', oldSafe: 'YOUR OLD PROGRESS IS SAFE', moved: 'PROGRESS MOVED!', moveTitle: 'Move to another device', moveShow: 'Show code',
     moveHow: 'Open this window on the other device and enter the code there. It works once within 10 minutes. Do not show it to anyone.',
     moveAsk: 'Or enter a code from another device', moveNote: 'Dust, upgrades, best score and name will move. The better of the two saves is kept.', moveGo: 'Get it', moveClose: 'Close', moveBad: 'Wrong or expired code. Get a new one.', moveNet: 'No connection, try again later',
     shareTitle: 'Rockball',
@@ -2283,7 +2283,7 @@ return { TRACKS, FIGHT, CREDIT, fileOf, lengthOf, nextBar, moodOf, makeMusic };
 const $main = (() => {
 const { STAGES, SUN, SKILLS, exposed, BOSS_AIM, BOSS_MARK, BOSS_PULL, needOf, radiusOf, bolideTier, COMET_DUST, GOLD_DUST, LANE_TIME, NOVA_TIME, NOVA_REACH, HOLE_TIME, HOLE_REACH, BAIT_TIME, comboOf, tideTime, DOUBLE_TIME, strikeNeed, strikesMax, canStrike, strikeable, STEP, canUse, readyPart, chargesOf, chargesReady, SHIELD_TIME, SLOW_TIME, MOON_ORBIT, MOON_SIZE, moonsOf, healNeed, createGame, step, isDanger, bulk, zoomOf, GIFT_READ, GIFT_SIZE, GIFT_PAIRS, PRICES, unlocked, canOpen, ARMS, LOOSE, armOf, isSuper, has, paired, BUDDY_SIZE, crustTime, ringSpots, RING_STONE, auraTime, auraReach, FROST_REACH } = $engine;
 const { RULES, VIEW, encode, decode, newTape, tapeStep, pack } = $replay;
-const { packSave, mergeSave, refund, carry } = $save;
+const { packSave, mergeSave, carry, ownStart } = $save;
 const { MEDALS, award, watcher } = $medals;
 const { API, ask, newToken } = $net;
 const { TEXT, VERSION } = $i18n;
@@ -2328,17 +2328,16 @@ const store = {
 };
 // Новая версия лежит в папке new/, а музыка общая
 const HOME = location.pathname.includes('/new/') ? '../' : '';
-// При первом входе берём из прежней версии пыль, ачивки, имя и настройки. Само старое сохранение не меняется
+// При первом входе берём из прежней версии только язык, звук и имя. Само старое сохранение не меняется
 let before = null;
 if (!TEST && !store.get('meta')) try { before = JSON.parse(localStorage.getItem('kom.meta')); } catch { /* там пусто или мусор */ }
 const meta = Object.assign({
   lang: (navigator.language || 'en').toLowerCase().startsWith('ru') ? 'ru' : 'en', mute: false, best: 0, far: 0, dust: TEST ? 180000 : 0, up: {}, skill: '', skill2: '', seenSkills: {}, seenRed: false, seenNew: false,
-  open: [], path: false, token: '', name: '', sent: null, stat: {}, medals: [],
+  open: [], own: !store.get('meta'), token: '', name: '', sent: null, stat: {}, medals: [],
 }, carry(before), store.get('meta', {}));
-// Сила добывается в самой партии, а за пыль открывают камни. Старое древо не действует, пыль за него возвращается
+// Сила добывается в самой партии, а за пыль открывают камни. Старое древо здесь не действует
 const PATH = true;
-let returned = 0;
-if (PATH && !meta.path) { returned = refund(meta); meta.dust += returned; meta.path = true; meta.up = {}; }
+if (!TEST) Object.assign(meta, ownStart(meta));
 if (JUMP && !PATH) { for (const n of NODES) meta.up[n.up] = maxOf(n.up); meta.skill ||= 'dash'; meta.skill2 ||= 'slow'; }
 const saveMeta = () => store.set('meta', meta);
 if (meta.seenDash) meta.seenSkills.dash = true; // так подсказка про рывок хранилась до версии 0.9
@@ -3900,7 +3899,6 @@ function loop(time) {
 }
 document.documentElement.lang = meta.lang;
 requestAnimationFrame(loop);
-if (returned) toast = { text: t('refunded', returned), until: performance.now() + 7000 };
 takeTicket(); resend(); checkMedals(); saveMeta();
 // Билет живёт двое суток. Если вкладку долго не закрывали, берём новый
 addEventListener('focus', () => { if (ticket && Date.now() - ticketAt > 24 * 3600e3) ticket = null; takeTicket(); resend(); });
