@@ -69,7 +69,7 @@ const root32 = (x) => { const a = Math.sqrt(Math.sqrt(x)), b = Math.sqrt(Math.sq
 // бесконечно, а партия кончается только гибелью.
 const STAGES = 12;
 const SUN = 7;
-const NEED = [6, 9, 12, 16, 20, 24, 28, 32, 36, 40, 44, 50];
+const NEED = [10, 15, 20, 25, 30, 34, 38, 40, 42, 44, 46, 50];
 // После галактики нужно всё больше: иначе с полным притяжением этап сменяется быстрее, чем опасность
 const NEED_MORE = 3;
 // С 37-го этапа больше не прибавляем: удары там часты, и рост без этого почти останавливался
@@ -103,7 +103,7 @@ const UPGRADES = { pull: [40, 120, 300, 600, 2000, 5000], dash: [60, 250, 600], 
 // Способности включает сам игрок. В партию берут одну, а со «Вторым местом» две
 const SKILLS = ['dash', 'pulse', 'shield', 'slow', 'hole', 'bait'];
 const STAGE_DUST = 10;     // пыль за каждый новый этап, а за камень - одна
-const WAIT = { dash: [0, 6, 4.5, 3.2], pulse: [0, 13, 13], shield: [0, 15, 15], slow: [0, 16, 16], hole: [0, 18, 18], bait: [0, 16, 16], aura: [0, 15] }; // секунд на перезарядку
+const WAIT = { dash: [0, 6, 4.5, 3.2], pulse: [0, 13, 13], shield: [0, 15, 15], slow: [0, 16, 16], hole: [0, 18, 18], bait: [0, 16, 16] }; // секунд на перезарядку
 const DASH_SPEED = 270, DASH_SAFE = 0.35, RAM_BITS = 5;
 const SHIELD_TIME = [0, 3, 4.5];
 const PULSE_REACH = 165;   // импульс зовёт камни с такого расстояния
@@ -145,18 +145,13 @@ const powerOf = (up) => Object.values(up).reduce((a, n) => a + n, 0) / NODES_ALL
 const HEAL_POWER = 3, GROW_HEAL = 8, SAFE_LESS = 0.6, AHEAD = 10, WAVE_LESS = 0.6;
 // К 28-му этапу всё это сходит на нет: дальше игра и так опасна
 const FADE_FROM = 20, FADE_TO = 28;
-const pressOf = (g, power = g.power) => power * Math.max(0, Math.min(1, (FADE_TO - g.stage) / (FADE_TO - FADE_FROM)));
+const pressOf = (g) => g.power * Math.max(0, Math.min(1, (FADE_TO - g.stage) / (FADE_TO - FADE_FROM)));
 const paceStage = (g) => (g.stage < RUSH_FROM ? Math.min(RUSH_FROM, g.stage + AHEAD * pressOf(g)) : g.stage);
 // Чем быстрее красные, тем их меньше, чтобы на экране их было столько же
 const sparse = (g) => paceOf(g.stage) / paceOf(paceStage(g));
 // Дальше 37-го этапа трещина заживает всё дольше: иначе с полным древом она не успевает стать опасной
-const HEAL_MORE = 6, HEAL_PART = 0.4; // трещину затягивают 3 камня в начале, 12 на Юпитере, 20 на галактике
-const healNeed = (g) => Math.ceil((needOf(g.stage) + Math.max(0, g.stage - NEED_LAST) * HEAL_MORE) * (HEAL_PART - 0.04 * level(g, 'heal')) * (1 + HEAL_POWER * pressOf(g, g.bought)));
-// Чем больше взято камней пути, тем дольше трещина остаётся опасной, сколько бы осколков ни прилетело:
-// иначе с притяжением и аурой она зарастает раньше второго удара, и погибнуть нельзя, даже стоя на месте
-const CRACK_EACH = 0.7, CRACK_FREE = 2; // первые два камня лечение не удлиняют
-const crackTime = (g) => Math.max(GROW_HEAL * pressOf(g, g.bought), CRACK_EACH * Math.max(0, g.gifts.length - CRACK_FREE));
-const mended = (g) => g.time - g.crackAt >= crackTime(g);
+const HEAL_MORE = 6;
+const healNeed = (g) => Math.ceil((needOf(g.stage) + Math.max(0, g.stage - NEED_LAST) * HEAL_MORE) * (0.5 - 0.07 * level(g, 'heal')) * (1 + HEAL_POWER * pressOf(g)));
 const SWELL = 0.2;         // настолько игрок раздувается к концу этапа
 const SAFE_TIME = 1.7;     // неуязвимость после удара, секунд
 const WAVE_TIME = 5, WAVE_GAP = 0.3; // после перехода новые опасные тела прилетают по одному, а не стеной
@@ -202,67 +197,33 @@ const PULL = 14;                  // на таком расстоянии кам
 const PULL_FORCE = 70, PULL_MORE = 40, PULL_MAX = 110, PULL_CALM = 0.04;
 const FOOD_AREA = 10500;          // один камень на столько квадратных пикселей
 const PREY = 4;
+// Находки: светящийся камень прилетает сам и кружит рядом. Поймал - на время получил случайную силу.
+// Выбирать и нажимать ничего не надо, промах ничего не стоит. Красные от находок не ускоряются
+const FINDS = ['ring', 'trail', 'aura', 'frost', 'buddy', 'shard', 'magnet', 'tiny'];
+const FIND_TIME = { ring: 20, trail: 18, aura: 10, frost: 18, buddy: 20, shard: 18, magnet: 18, tiny: 18 };
+const FIND_FIRST = 9, FIND_GAP = [7, 12], FIND_AGAIN = [4, 7]; // после силы пауза длиннее, после промаха короче
+const FIND_FAR = 78, FIND_FAST = 135, FIND_IDLE = 34, FIND_STAY = 11;
+const has = (g, key) => g.boon?.key === key;
+// Кольцо: четыре камня кружат и бьют красных. Ровесник разбивается за два касания, больший за четыре
+const RING_STONE = 4;
+const RING_MOST = 4, RING_FAR = 15, RING_SPIN = 2.7, RING_BACK = 2.5, RING_REST = 0.6, RING_BOSS = 0.5;
+const ringSpots = (g) => Array.from({ length: g.ring }, (_, i) => { const a = g.ringTurn + (i / g.ring) * Math.PI * 2, d = bulk(g) + px(g, RING_FAR); return [g.x + cos(a) * d, g.y + sin(a) * d]; });
+// Близнец собирает камни рядом с игроком и таранит красных
+const BUDDY_SIZE = 0.55;
+const BUDDY_SPEED = 115, BUDDY_LEASH = 90, BUDDY_REST = 2.5;
+// Рикошет: осколки разбитых планет бьют красных, а раз в три секунды острые камни вылетают из самого игрока
+const SHARD_TIME = 0.7, SHARD_SPEED = [95, 150], SALVO_GAP = 3, SALVO = 6, SALVO_SPEED = 210;
+// Аура ломает красных вокруг. Больших только тормозит, иначе с ней нельзя погибнуть
+const AURA_REACH = 62;     // от края игрока, в пикселях экрана
+const AURA_BITE = 0.5, AURA_PUSH = 40, AURA_DRAG = 0.5;
+const FROST_REACH = 80;
+const FROST_PACE = 0.45, TINY = 0.62, FIND_TAIL = 1.8, MAGNET_REACH = 125;
+
 // Осколков от трещины и от гибели планеты. Игрок разбивает её сразу и получает столько же
 // в сумме, поэтому ждать, пока её разобьют другие, невыгодно
 const CRACK_BITS = 2, BREAK_BITS = 5;
 const NEAR_FOOD = 6;              // столько камней лежит рядом в начале каждого этапа
 const DANGER_AREA = [52000, 40000, 32000, 26500, 22500, 20000, 18000, 23000, 27000, 30000, 35000, 38000];
-
-// Путь: астероид развивается прямо в партии. Мир замирает, рядом висят три камня, и какой игрок впитает,
-// тем он и становится. Камни - это соседние узлы трёх рукавов. В конце рукава ждёт суперформа
-const ARMS = [['dash', 'ram', 'trail', 'comet'], ['crust', 'ring', 'shield', 'fort'], ['pull', 'buddy', 'greed', 'heart'], ['aura', 'frost', 'surge', 'pulsar']];
-const LOOSE = ['shard', 'tiny', 'hole', 'slow']; // попадаются сами по себе, вне рукавов
-const GIFTS = [...ARMS.flat(), ...LOOSE];
-// Остальные камни есть у всех сразу, а эти открывают за пыль, и только тогда они начинают попадаться.
-// Открытый камень не усиливает начало партии, а добавляет выбор, поэтому рекорды остаются честными
-const PRICES = { aura: 300, comet: 600, slow: 900, frost: 1200, hole: 1600, fort: 2000, surge: 2500, heart: 3200, pulsar: 4500 };
-const unlocked = (open, key) => !PRICES[key] || open.includes(key);
-// Рукав открывают по порядку: сначала всё, что в нём раньше
-const canOpen = (open, key) => { const a = ARMS.find((q) => q.includes(key)); return !unlocked(open, key) && (!a || a.slice(0, a.indexOf(key)).every((k) => unlocked(open, k))); };
-// Из любого списка оставляет то, что и правда можно было открыть: без выдумок, повторов и пропусков в рукаве
-function tidy(list) {
-  const got = [], left = Array.isArray(list) ? list.filter((k) => typeof k === 'string' && Object.prototype.hasOwnProperty.call(PRICES, k)) : [];
-  for (;;) { const i = left.findIndex((k) => canOpen(got, k)); if (i < 0) return got; got.push(left.splice(i, 1)[0]); }
-}
-const GIFT_PAIRS = [['buddy', 'shard'], ['ring', 'dash'], ['crust', 'aura']];
-// Способности, которые включают кнопкой. Больше двух не бывает: третью кнопку негде держать и некогда жать
-const ACTIVE = [...SKILLS, 'aura'];
-const HANDS = 2;
-const GIFT_AT = [1, 2, 3, 5, 7, 9, 12, 16]; // этапы, с которых ждёт очередной выбор
-const GIFT_READ = 0.6;     // столько секунд камни появляются и ещё не нажимаются: случайный щелчок ничего не выберет
-const GIFT_SIZE = 12;
-const GIFT_SPOTS = [[0, -50], [-56, 34], [56, 34]], GIFT_FIRST = 4, GIFT_GAP = 12, GIFT_CLEAR = 125, GIFT_DRIFT = 0.05;
-// Близнец летает рядом и собирает камни, а в паре с рикошетом ещё и бьёт красных
-const BUDDY_SIZE = 0.55;
-const BUDDY_SPEED = 115, BUDDY_LEASH = 90, BUDDY_REST = 2.5, BUDDY_BACK = 60; // погибший возвращается через минуту
-// Осколки разбитой игроком планеты какое-то время летят быстро и раскалывают красных
-const SHARD_TIME = 0.7, SHARD_SPEED = [95, 150];
-const GREED_RUSH = 1.3;
-// Кольцо: каждые десять собранных камней добавляют один, который кружит вокруг игрока. Оно тоже разбивает
-// красных, но дольше рывка: ровесника за два касания, а того, кто больше, за четыре, и камень каждый раз тратится
-const RING_STONE = 4;
-const RING_FAR = 15, RING_SPIN = 2.7, RING_EACH = 10, RING_REST = 0.6, RING_BOSS = 0.5, RING_THROW = 280;
-const ringMost = (g) => (has(g, 'fort') ? 8 : 4);
-const ringSpots = (g) => Array.from({ length: g.ring }, (_, i) => { const a = g.ringTurn + (i / g.ring) * Math.PI * 2, d = bulk(g) + px(g, RING_FAR); return [g.x + cos(a) * d, g.y + sin(a) * d]; });
-// За столько секунд панцирь отрастает заново, а у крепости вдвое быстрее
-const crustTime = (g) => (has(g, 'fort') ? 20 : 40);
-// Живая комета горит и без рывка, а чёрное сердце раскалывает тех, кто задержался рядом
-const COMET_TAIL = 1.2, COMET_DASH = 0.55, HEART_REACH = 58, HEART_TIME = 1.2, HEART_PULL = 120;
-// Аура три секунды ломает красных вокруг: сразу даёт трещину и отталкивает, а через полсекунды добивает.
-// Рывок с тараном быстрее, зато бьёт одного. У пульсара она шире, дольше и в конце взрывается
-const auraTime = (g) => (has(g, 'pulsar') ? 4 : 3);
-const auraReach = (g) => (has(g, 'pulsar') ? 85 : 62); // от края игрока, в пикселях экрана
-// Больших аура только тормозит: от них надо уворачиваться и внутри круга, иначе с ней нельзя погибнуть
-const AURA_BITE = 0.5, AURA_PUSH = 40, AURA_DRAG = 0.5, AURA_BLAST = 1.35;
-// Холод: чем ближе красная, тем медленнее летит. Приток: каждая разбитая красная сокращает перезарядку
-const FROST_REACH = 80;
-const FROST_PACE = 0.5, SURGE = 1.5, SURGE_MOST = 0.25; // но не больше четверти за одну перезарядку: иначе аура заряжала бы сама себя без конца
-const TINY = 0.62;
-const armOf = (key) => ARMS.findIndex((a) => a.includes(key));
-const isSuper = (key) => ARMS.some((a) => a[a.length - 1] === key);
-const has = (g, key) => g.gifts.includes(key);
-const mateOf = (key) => { const p = GIFT_PAIRS.find((q) => q.includes(key)); return p ? p[p[0] === key ? 1 : 0] : ''; };
-const paired = (g, key) => has(g, key) && has(g, mateOf(key));
 
 const radiusOf = (tier) => 8 * grown(tier);
 const screenRadius = (stage) => 9 + Math.min(stage, SUN) * 0.8;
@@ -283,21 +244,21 @@ function rand(g) {
 const between = (g, a, b) => a + rand(g) * (b - a);
 const px = (g, v) => v / zoomOf(g.stage);
 
-// gifts: false - партия без подарков, для сравнения и проверок
-function createGame({ seed, view = { w: 216, h: 400 }, up = {}, gifts = true, open = Object.keys(PRICES) }) {
+// finds: false - партия без находок, для сравнения и проверок
+function createGame({ seed, view = { w: 216, h: 400 }, up = {}, finds = true }) {
   const g = {
-    rng: hashSeed(seed), power: powerOf(up), bought: powerOf(up), crackAt: 0, grownAt: -9, time: 0, nextId: 1, stage: up.start ?? 0, up: { ...up }, lives: up.life ?? 0, dust: 0, skills: skillsIn(up), waits: { dash: 0, pulse: 0, shield: 0, slow: 0, hole: 0, bait: 0, aura: 0 }, cuts: {}, aura: 0, auraBoss: false, broke: 0, ram: 0, shield: 0, slow: 0, orbit: 0, hole: null, bait: null, embers: [], rush: 0, streak: 0, lastEat: -9, got: 0, total: 0, score: 0, hits: 0, charge: 0, mendAt: 0,
+    rng: hashSeed(seed), power: powerOf(up), crackAt: 0, grownAt: -9, time: 0, nextId: 1, stage: up.start ?? 0, up: { ...up }, lives: up.life ?? 0, dust: 0, skills: skillsIn(up), waits: { dash: 0, pulse: 0, shield: 0, slow: 0, hole: 0, bait: 0 }, ram: 0, shield: 0, slow: 0, orbit: 0, hole: null, bait: null, embers: [], rush: 0, streak: 0, lastEat: -9, got: 0, total: 0, score: 0, hits: 0, charge: 0, mendAt: 0,
     x: 0, y: 0, vx: 0, vy: 0, rot: 0, spin: 0.6, stones: [], cracked: false, healed: 0, safe: 0,
     things: [], over: false, view, waveEnd: 0, nextFoe: 0,
     event: null, nextEvent: EVENT_FIRST[up.often ?? 0], lastEvent: '', boss: null, met: 0, nextPrey: 0,
-    open: [...open], gifts: [], offer: null, gave: gifts ? 0 : GIFT_AT.length, gaveAt: GIFT_FIRST - GIFT_GAP, buddy: null, buddyAt: 0, crust: 0, ring: 0, ringGot: 0, ringTurn: 0,
+    boon: null, bag: [], nextFind: finds ? FIND_FIRST : Infinity, ring: 0, ringTurn: 0, buddy: null,
   };
   populate(g, true);
   return g;
 }
 
 const isDanger = (g, e) => e.r >= radiusOf(g.stage) * EDIBLE;
-const isGuest = (e) => !!e.bolide || e.kind === 'comet' || e.kind === 'gold';
+const isGuest = (e) => !!e.bolide || e.kind === 'comet' || e.kind === 'gold', isFind = (e) => e.kind === 'find';
 const reachOf = (g) => px(g, hypot(g.view.w, g.view.h) / 2);
 
 function addThing(g, danger, first) {
@@ -313,7 +274,7 @@ function addThing(g, danger, first) {
     // Летят примерно в сторону игрока, но с промахом, чтобы можно было увернуться
     // и чем дальше после Солнца, тем точнее целятся
     const miss = missOf(paceStage(g));
-    const dir = a + Math.PI + between(g, -miss, miss), v = px(g, between(g, 13, 27) + rushOf(paceStage(g))) / (1 + (tier - g.stage) * 0.35) * (has(g, 'greed') ? GREED_RUSH : 1);
+    const dir = a + Math.PI + between(g, -miss, miss), v = px(g, between(g, 13, 27) + rushOf(paceStage(g))) / (1 + (tier - g.stage) * 0.35);
     Object.assign(e, { kind: 'body', tier, r: radiusOf(tier), vx: cos(dir) * v, vy: sin(dir) * v });
   } else {
     const v = px(g, between(g, 0, 9)), dir = rand(g) * 6.28;
@@ -334,7 +295,7 @@ function populate(g, first = false) {
   const thin = Math.min(1, root32(97200 / (g.view.w * g.view.h)));
   let danger = 0;
   let guests = 0;
-  for (const e of g.things) if (isGuest(e)) guests++; else if (isDanger(g, e)) danger++;
+  for (const e of g.things) if (isGuest(e) || isFind(e)) guests++; else if (isDanger(g, e)) danger++;
   let food = g.things.length - danger - guests;
   const wantFood = foodLimit(g), wantDanger = g.boss ? 0 : Math.round(area * thin * calmOf(g.stage) * sparse(g) / DANGER_AREA[Math.min(g.stage, DANGER_AREA.length - 1)]);
   for (let i = 0; first && i < NEAR_FOOD; i++, food++) addThing(g, false, 'near');
@@ -358,7 +319,7 @@ const bolideTier = (g) => Math.min(g.stage < SUN ? SUN : Infinity, g.stage + 1);
 function happen(g, events) {
   const ev = g.event;
   if (!ev) {
-    if (g.time < g.nextEvent || g.time < g.waveEnd || g.boss || bossDue(g) >= 0 || giftDue(g)) return;
+    if (g.time < g.nextEvent || g.time < g.waveEnd || g.boss || bossDue(g) >= 0) return;
     // Одно и то же не повторяется подряд, а болид не добивает треснувшего
     const list = EVENTS.filter((k) => k !== g.lastEvent && (k !== 'gold' || level(g, 'gold')) && (k !== 'parade' || g.stage > 0) && ((k !== 'bolide' && k !== 'nova') || (g.stage >= BOLIDE_FROM && !g.cracked)));
     const kind = list[Math.floor(rand(g) * list.length)], a = rand(g) * Math.PI * 2;
@@ -424,7 +385,7 @@ function fight(g, events, pace) {
   let b = g.boss;
   if (!b) {
     const n = bossDue(g);
-    if (n < 0 || g.event || giftDue(g) || g.time < g.grownAt + 2) return;
+    if (n < 0 || g.event || g.time < g.grownAt + 2) return;
     const a = rand(g) * Math.PI * 2, far = reachOf(g) * 1.1, hp = BOSS_HP + BOSS_HP_MORE * Math.floor(n / 2);
     g.met = n + 1;
     b = g.boss = { boss: true, n, kind: BOSSES[n % BOSSES.length], x: g.x + cos(a) * far, y: g.y + sin(a) * far, vx: 0, vy: 0, dx: 0, dy: 1, hp, max: hp, safe: 0, act: 'in', t: 4, turn: 0, age: 0, shots: 0, hidden: false, r: 0, far: 0 };
@@ -488,8 +449,8 @@ function fight(g, events, pace) {
   if (b.hidden) return;
 
   if (g.embers.some((q) => hypot(q.x - b.x, q.y - b.y) < b.r)) wound(g, 1, events);
-  for (const e of g.things) if (g.boss && e.sharp > 0 && hypot(e.x - b.x, e.y - b.y) < b.r + e.r) { bounce(e); wound(g, 1, events); }
-  // Кольцо точит босса вчетверо слабее рывка и не делает его на миг неуязвимым
+  // Кольцо точит босса вчетверо слабее тарана, а осколок рикошета ранит как обычно
+  for (const e of g.things) if (g.boss && e.sharp > 0 && !e.spark && hypot(e.x - b.x, e.y - b.y) < b.r + e.r) { bounce(e); wound(g, 1, events); }
   if (g.boss && b.rub > 0) b.rub -= STEP;
   else if (g.boss && g.ring && exposed(b) && ringSpots(g).some(([x, y]) => hypot(x - b.x, y - b.y) < b.r + px(g, RING_STONE))) {
     g.ring--; b.rub = RING_REST;
@@ -575,8 +536,6 @@ const touches = (g, e, slack) => hypot(e.x - g.x, e.y - g.y) < bulk(g) + e.r - s
 // Камень сам летит к игроку: его позвал импульс или бросил спутник
 function call(e, time) { e.call = time; if (e.life) e.life = Math.max(e.life, time + 0.5); }
 // Способность: dx, dy - куда ведут, а без управления - куда летит игрок
-// Включает ауру: по кнопке или когда лопнул панцирь
-function glow(g) { g.aura = auraTime(g); g.auraBoss = false; }
 function use(g, skill, dx, dy, events) {
   const d = hypot(dx, dy);
   if (skill === 'dash') {
@@ -585,9 +544,7 @@ function use(g, skill, dx, dy, events) {
     g.vx = (dx / d) * px(g, DASH_SPEED); g.vy = (dy / d) * px(g, DASH_SPEED);
     g.safe = Math.max(g.safe, DASH_SAFE);
     if (level(g, 'ram')) g.ram = DASH_SAFE;
-    if (has(g, 'comet')) { g.ram = COMET_DASH; g.safe = Math.max(g.safe, COMET_DASH); }
     g.rush = DASH_SAFE;
-    if (paired(g, 'ring') && g.ring) volley(g, dx, dy);
   } else if (skill === 'hole') {
     const k = d ? px(g, HOLE_AHEAD) / d : 0;
     g.hole = { x: g.x + dx * k, y: g.y + (d ? dy * k : -px(g, HOLE_AHEAD)), t: HOLE_TIME };
@@ -595,20 +552,18 @@ function use(g, skill, dx, dy, events) {
     g.bait = { x: g.x, y: g.y, t: BAIT_TIME[level(g, 'bait')] };
   } else if (skill === 'shield') {
     g.shield = SHIELD_TIME[level(g, 'shield')]; g.safe = Math.max(g.safe, g.shield);
-  } else if (skill === 'aura') {
-    glow(g);
   } else if (skill === 'slow') {
     g.slow = SLOW_TIME[level(g, 'slow')];
   } else {
     // Радиус в пикселях экрана одинаков для всех, поэтому широкий монитор не даёт больше камней
     for (const e of g.things) {
       const x = e.x - g.x, y = e.y - g.y, away = hypot(x, y) || 1;
-      if (away > px(g, PULSE_REACH) + (isDanger(g, e) ? e.r : 0) || e.kind === 'gold') continue;
+      if (away > px(g, PULSE_REACH) + (isDanger(g, e) ? e.r : 0) || e.kind === 'gold' || isFind(e)) continue;
       if (!isDanger(g, e)) call(e, PULSE_TIME);
       else if (level(g, 'pulse') > 1 && !e.bolide) { e.vx = (x / away) * px(g, PULSE_PUSH); e.vy = (y / away) * px(g, PULSE_PUSH); e.back = true; }
     }
   }
-  g.waits[skill] += waitOf(g, skill); g.cuts[skill] = 0;
+  g.waits[skill] += waitOf(g, skill);
   events.push({ type: skill, x: g.x, y: g.y });
 }
 
@@ -643,7 +598,7 @@ function strike(g, dx, dy, events) {
       wound(g, jump ? 1 : 2, events);
       break;
     }
-    g.things = g.things.filter((q) => q !== hit); g.broke++;
+    g.things = g.things.filter((q) => q !== hit);
     // Осколков столько же, сколько от любой планеты, разбитой игроком, а со «Щедрым ударом» из первой больше
     shatter(g, hit, CRACK_BITS + BREAK_BITS + (jump ? 0 : RICH_BITS * level(g, 'rich')), true);
     events.push({ type: 'strike', jump, fx: from.x, fy: from.y, x: hit.x, y: hit.y, r: hit.r, tier: hit.tier, variant: hit.variant });
@@ -655,64 +610,56 @@ function strike(g, dx, dy, events) {
   if (level(g, 'mend') && g.cracked && g.time >= g.mendAt) { g.mendAt = g.time + MEND_WAIT; g.cracked = false; g.healed = 0; events.push({ type: 'heal' }); }
 }
 
-// ---------- подарки ----------
+// ---------- находки ----------
 
-const giftDue = (g) => g.gave < GIFT_AT.length && g.stage >= GIFT_AT[g.gave] && g.time - g.gaveAt >= GIFT_GAP;
-function giveOffer(g, events) {
-  if (!giftDue(g) || g.event || g.boss || g.hole || g.bait || g.aura > 0 || g.time < g.grownAt + 1) return;
-  // Самый первый выбор - это всегда три рукава, одиночные камни приходят позже
-  // Рукав, по которому игрок ушёл дальше всех, продолжается всегда: иначе до суперформы доводило бы только везение
-  // Когда обе кнопки заняты, рукав с новой кнопкой в начале закрыт, а щит в середине просто пропускают
-  const busy = (k) => ACTIVE.includes(k) && g.skills.length >= HANDS, fresh = (k) => !has(g, k) && !busy(k), open = (k) => unlocked(g.open, k);
-  const next = (a) => { const k = has(g, a[0]) || !busy(a[0]) ? a.find(fresh) : null; return k && open(k) ? k : null; };
-  const steps = ARMS.map((a) => ({ key: next(a), done: a.filter((k) => has(g, k)).length })).filter((a) => a.key);
-  const lead = steps.reduce((a, b) => (b.done > (a?.done ?? 0) ? b : a), null), left = [...steps.map((a) => a.key), ...(g.gifts.length ? LOOSE.filter((k) => fresh(k) && open(k)) : [])].filter((k) => k !== lead?.key), keys = lead ? [lead.key] : [], items = [];
-  while (keys.length < GIFT_SPOTS.length && left.length) keys.push(left.splice(Math.floor(rand(g) * left.length), 1)[0]);
-  // Два камня висят по бокам, один сверху
-  const spots = keys.length === 2 ? GIFT_SPOTS.slice(1) : GIFT_SPOTS;
-  while (keys.length) {
-    const key = keys.splice(Math.floor(rand(g) * keys.length), 1)[0], [x, y] = spots[items.length];
-    items.push({ key, x: g.x + px(g, x), y: g.y + px(g, y), pair: has(g, mateOf(key)) });
-  }
-  if (!items.length) { g.gave = GIFT_AT.length; return; }
-  g.offer = { x: g.x, y: g.y, t: 0, items };
-  events.push({ type: 'offer' });
-}
-// Пока игрок выбирает, часы партии стоят: ни красные, ни события, ни босс его не торопят
-// Камень берут нажатием. В запись попадает направление от середины выбора на нажатый камень (act = 3)
-function choosing(g, taken, ix, iy, events) {
-  const q = g.offer;
-  q.t += STEP;
-  g.vx -= g.vx * ACCEL * STEP; g.vy -= g.vy * ACCEL * STEP;
-  g.x += g.vx * STEP; g.y += g.vy * STEP; g.rot += g.spin * STEP;
-  // Вокруг камней всё расступается, чтобы их было видно, а дальше едва плывёт
-  for (const e of g.things) {
-    const ex = e.x - q.x, ey = e.y - q.y, far = hypot(ex, ey) || 1, clear = px(g, GIFT_CLEAR) + e.r - far;
-    const v = clear > 0 ? Math.min(px(g, 110), clear * 4) : 0;
-    e.x += ((ex / far) * v + e.vx * GIFT_DRIFT) * STEP; e.y += ((ey / far) * v + e.vy * GIFT_DRIFT) * STEP; e.rot += e.spin * STEP * GIFT_DRIFT;
-  }
-  if (g.buddy) follow(g, g.buddy);
-  if (!taken || q.t < GIFT_READ || !(ix || iy)) return;
-  const along = (e) => ((e.x - q.x) * ix + (e.y - q.y) * iy) / hypot(e.x - q.x, e.y - q.y), best = q.items.reduce((a, e) => (along(e) > along(a) ? e : a));
-  become(g, best.key); g.offer = null; g.gave++; g.gaveAt = g.time;
-  g.safe = Math.max(g.safe, 1.5);
-  events.push({ type: 'gift', key: best.key, pair: best.pair, x: best.x, y: best.y, rest: q.items.filter((e) => e !== best) });
-}
-
-// Способности и усиления здесь те же, что были в древе, только появляются по ходу партии
-// Чем больше взято, тем быстрее красные. Планет больше не становится, и лечение от этого не дорожает
-const GIFT_POWER = 0.06;
-const GIFT_UP = { dash: 2, ram: 1, trail: 1, shield: 1, pull: 3, aura: 1, hole: 2, slow: 1 };
-function become(g, key) {
-  g.gifts.push(key); g.power = Math.min(1, g.power + GIFT_POWER);
-  if (GIFT_UP[key]) g.up[key] = Math.max(level(g, key), GIFT_UP[key]);
-  if (ACTIVE.includes(key) && !g.skills.includes(key)) g.skills.push(key);
-  if (key === 'ring') g.ring = 2;
-  if (key === 'fort') g.ring = Math.max(g.ring, 4);
+// Какая сила внутри, решает жребий в миг поимки. Пока не выпали все восемь, ни одна не повторяется
+function take(g, events, e) {
+  finish(g, events);
+  if (!g.bag.length) g.bag = FINDS.filter((k) => k !== g.lastFind);
+  const key = g.lastFind = g.bag.splice(Math.floor(rand(g) * g.bag.length), 1)[0];
+  g.boon = { key, t: FIND_TIME[key], max: FIND_TIME[key], tick: 0, boss: false };
+  if (key === 'ring') g.ring = RING_MOST;
   if (key === 'buddy') g.buddy = { x: g.x, y: g.y, vx: 0, vy: 0, rest: 0 };
+  events.push({ type: 'find', key, x: e.x, y: e.y });
 }
-
-// Камень кольца задел красную. Отвечает за то, чтобы она раскололась с половины касаний, а разбилась с последнего
+function finish(g, events) {
+  if (!g.boon) return;
+  const { key } = g.boon;
+  g.boon = null; g.ring = 0; g.buddy = null;
+  // Кроха снова становится большим: даём миг, чтобы не вырасти прямо в красную
+  if (key === 'tiny') g.safe = Math.max(g.safe, 0.8);
+  events.push({ type: 'findEnd', key });
+}
+function luck(g, events) {
+  const b = g.boon;
+  if (b) {
+    b.t -= STEP; b.tick += STEP;
+    if (b.key === 'ring' && b.tick >= RING_BACK && g.ring < RING_MOST) { b.tick = 0; g.ring++; }
+    if (b.key === 'shard' && b.tick >= SALVO_GAP) { b.tick = 0; salvo(g); events.push({ type: 'salvo' }); }
+    if (b.t <= 0) { finish(g, events); g.nextFind = g.time + between(g, FIND_GAP[0], FIND_GAP[1]); }
+    return;
+  }
+  if (g.time < g.nextFind || g.boss || g.things.some(isFind)) return;
+  const a = rand(g) * Math.PI * 2;
+  flyIn(g, g.x, g.y, cos(a), sin(a), 0, FIND_FAST, { kind: 'find', r: cometSize(g), age: 0, turn: rand(g) < 0.5 ? -1 : 1, spin: 0.8 });
+  events.push({ type: 'findSpot' });
+}
+// Находка догоняет игрока, кружит неподалёку и сама в руки не идёт: до неё надо слегка довернуть
+function circle(g, e, pace, events) {
+  const dx = e.x - g.x, dy = e.y - g.y, d = hypot(dx, dy) || 1, far = d * zoomOf(g.stage), leave = e.age > FIND_STAY;
+  if (far < FIND_FAR * 1.6 || e.age) e.age += STEP * pace;
+  if (leave && far > hypot(g.view.w, g.view.h) / 2 + 30) { e.gone = true; g.nextFind = g.time + between(g, FIND_AGAIN[0], FIND_AGAIN[1]); events.push({ type: 'findLost' }); return; }
+  const out = leave ? 1 : far > FIND_FAR * 1.15 ? -1 : 0, turn = leave ? 0 : e.turn, speed = px(g, leave ? FIND_FAST : out ? Math.min(FIND_FAST, FIND_IDLE + (far - FIND_FAR) * 2) : FIND_IDLE), l = hypot(out, turn * 0.6) || 1;
+  const x = ((dx / d) * out - (dy / d) * turn * 0.6) / l, y = ((dy / d) * out + (dx / d) * turn * 0.6) / l;
+  e.vx += (x * speed - e.vx) * 5 * STEP; e.vy += (y * speed - e.vy) * 5 * STEP;
+}
+// Острые камни вылетают во все стороны, есть их нельзя: иначе рикошет кормил бы сам себя
+function salvo(g) {
+  const turn = rand(g) * 6.28, v = px(g, SALVO_SPEED);
+  for (let i = 0; i < SALVO; i++) { const a = turn + (i / SALVO) * 6.28; g.things.push({ id: g.nextId++, kind: 'rock', tier: -1, x: g.x + cos(a) * bulk(g), y: g.y + sin(a) * bulk(g), vx: cos(a) * v, vy: sin(a) * v, r: radiusOf(g.stage) * 0.34, variant: i % 5, rot: a, spin: 5, lock: 2, safe: 0, born: -9, used: true, life: SHARD_TIME, sharp: SHARD_TIME, spark: true }); }
+}
+function bounce(e) { e.sharp = 0; e.vx *= -0.35; e.vy *= -0.35; if (e.spark) e.gone = true; }
+// Камень кольца задел красную. Раскалывает с половины касаний, разбивает с последнего
 function grind(g, e, events) {
   if (e.gone) return;
   const need = e.tier > g.stage ? 4 : 2, x = e.x - g.x, y = e.y - g.y, d = hypot(x, y) || 1;
@@ -720,17 +667,7 @@ function grind(g, e, events) {
   e.vx += (x / d) * px(g, 45); e.vy += (y / d) * px(g, 45);
   if (e.worn >= need || (e.worn >= need / 2 && !e.cracked)) { e.safe = 0; hurt(g, e, events, true); } else events.push({ type: 'chip', x: e.x - (x / d) * e.r, y: e.y - (y / d) * e.r });
 }
-// Пара «кольцо и рывок»: камни вылетают вперёд веером и раскалывают всё на пути
-function volley(g, dx, dy) {
-  const d = hypot(dx, dy) || 1;
-  for (let i = 0; i < g.ring; i++) {
-    const a = (i - (g.ring - 1) / 2) * 0.17, x = (dx * cos(a) - dy * sin(a)) / d, y = (dx * sin(a) + dy * cos(a)) / d, v = px(g, RING_THROW);
-    g.things.push({ id: g.nextId++, kind: 'rock', tier: -1, x: g.x + x * bulk(g), y: g.y + y * bulk(g), vx: x * v, vy: y * v, r: radiusOf(g.stage) * 0.36, variant: i % 5, rot: a, spin: 5, lock: SHARD_TIME, drag: true, born: -9, used: true, life: 4, sharp: SHARD_TIME });
-  }
-  g.ring = 0;
-}
-
-// Близнец держится за спиной игрока
+// Близнец держится за спиной игрока, а рядом с ним ищет камни и красных
 function follow(g, b, goal = null) {
   const v = hypot(g.vx, g.vy), k = v > px(g, 8) ? px(g, 30) / v : 0, back = goal ?? { x: g.x - (k ? g.vx * k : px(g, 30)), y: g.y - g.vy * k };
   const x = back.x - b.x, y = back.y - b.y, d = hypot(x, y) || 1, top = Math.min(px(g, BUDDY_SPEED) * traitOf(g.stage).speed, goal ? Infinity : d * 5);
@@ -738,11 +675,10 @@ function follow(g, b, goal = null) {
   b.x += b.vx * STEP; b.y += b.vy * STEP;
 }
 function pal(g, eaten, burnt) {
-  if (!g.buddy && has(g, 'buddy') && g.time >= g.buddyAt) g.buddy = { x: g.x, y: g.y, vx: 0, vy: 0, rest: 0 };
   const b = g.buddy;
   if (!b) return;
   b.rest = Math.max(0, b.rest - STEP);
-  const armed = has(g, 'shard') && b.rest <= 0, leash = px(g, BUDDY_LEASH), size = girth(g) * BUDDY_SIZE;
+  const armed = b.rest <= 0, leash = px(g, BUDDY_LEASH), size = girth(g) * BUDDY_SIZE;
   let goal = null, value = Infinity;
   if (hypot(b.x - g.x, b.y - g.y) < leash * 1.4) for (const e of g.things) {
     const red = isDanger(g, e);
@@ -760,15 +696,12 @@ function pal(g, eaten, burnt) {
   follow(g, b, goal);
 }
 
-function bounce(e) { e.sharp = 0; e.vx *= -0.35; e.vy *= -0.35; }
-
 // ix, iy - куда направлен палец или мышь, длина от 0 до 1
 // act - кнопка способности: 1 первая, 2 вторая, 3 удар. У удара ix и iy показывают на цель
 function step(g, ix = 0, iy = 0, act = 0) {
   const events = [];
   if (g.over) return events;
-  if (g.offer) { choosing(g, Number(act) === 3, ix, iy, events); return events; }
-  g.time += STEP; g.broke = 0;
+  g.time += STEP;
   g.safe = Math.max(0, g.safe - STEP);
   const len = hypot(ix, iy);
   if (len > 1) { ix /= len; iy /= len; }
@@ -776,33 +709,29 @@ function step(g, ix = 0, iy = 0, act = 0) {
   const trait = traitOf(g.stage), top = px(g, SPEED * trait.speed);
   g.vx += (ix * top - g.vx) * ACCEL * STEP;
   g.vy += (iy * top - g.vy) * ACCEL * STEP;
-  if (g.aura > 0 && (g.aura = Math.max(0, g.aura - STEP)) === 0) {
-    const boom = has(g, 'pulsar');
-    if (boom) blast(g, g.x, g.y, (auraReach(g) + bulk(g) * zoomOf(g.stage)) * AURA_BLAST, events);
-    events.push({ type: 'auraEnd', x: g.x, y: g.y, boom });
-  }
   for (const key of ['ram', 'shield', 'slow']) g[key] = Math.max(0, g[key] - STEP);
-  // Аура и дыра перезаряжаются, только когда погаснут
-  for (const key of g.skills) if (!(key === 'aura' && g.aura > 0) && !(key === 'hole' && g.hole)) g.waits[key] = Math.max(0, g.waits[key] - STEP);
+  for (const key of g.skills) g.waits[key] = Math.max(0, g.waits[key] - STEP);
   const skill = g.skills[Number(act) - 1];
   if (canUse(g, skill ?? '')) use(g, skill, len > 0.1 ? ix : g.vx, len > 0.1 ? iy : g.vy, events);
   g.x += g.vx * STEP; g.y += g.vy * STEP;
   spots(g, events);
-  if (g.crust > 0 && (g.crust = Math.max(0, g.crust - STEP)) === 0) events.push({ type: 'crust' });
   g.spin += ((g.vx / top) * 1.8 + 0.25 - g.spin) * 2 * STEP;
   g.rot += g.spin * STEP;
 
   // Прилив - это притяжение максимальной силы на пять секунд
-  const tide = g.event?.kind === 'tide', strong = tide || has(g, 'heart') ? Math.max(4, level(g, 'pull')) : level(g, 'pull'), pull = px(g, Math.max(tide ? TIDE_REACH : has(g, 'heart') ? HEART_PULL : 0, Math.min(PULL_MAX + 10 * strong, PULL * trait.pull * (1 + 0.5 * level(g, 'pull'))))), size = bulk(g), eaten = [], smashed = [], pricked = [], sunk = [], burnt = [], struck = [], sharp = has(g, 'shard') || paired(g, 'ring') ? g.things.filter((e) => e.sharp > 0) : [], ground = [], heart = has(g, 'heart'), frost = has(g, 'frost'), burn = g.aura > 0 ? px(g, auraReach(g)) : 0, scorched = [], pace = slowOf(g);
-  let hit = null, split = null;
+  const tide = g.event?.kind === 'tide', magnet = has(g, 'magnet'), strong = tide || magnet ? Math.max(4, level(g, 'pull')) : level(g, 'pull'), pull = px(g, Math.max(tide ? TIDE_REACH : magnet ? MAGNET_REACH : 0, Math.min(PULL_MAX + 10 * strong, PULL * trait.pull * (1 + 0.5 * level(g, 'pull'))))), size = bulk(g), eaten = [], smashed = [], pricked = [], sunk = [], burnt = [], pace = slowOf(g);
+  // Что сейчас делает находка
+  const struck = [], ground = [], scorched = [], sharp = g.things.filter((e) => e.sharp > 0), frost = has(g, 'frost'), burn = has(g, 'aura') ? px(g, AURA_REACH) : 0;
   g.ringTurn += RING_SPIN * STEP;
   if (g.ringTurn > Math.PI * 2) g.ringTurn -= Math.PI * 2;
   const stones = ringSpots(g);
+  let hit = null, split = null;
   if (level(g, 'moon')) sweep(g);
   for (const e of g.things) {
     e.lock = Math.max(0, e.lock - STEP);
     if (e.life && (e.life -= STEP * pace) <= 0) e.gone = true;
     if (e.kind === 'gold') runaway(g, e, pace);
+    if (isFind(e)) circle(g, e, pace, events);
     if (e.safe) e.safe = Math.max(0, e.safe - STEP);
     if (e.sharp > 0) e.sharp -= STEP; else if (e.drag && pace === 1) { e.vx *= 0.965; e.vy *= 0.965; }
     // Позванный импульсом камень летит прямо к игроку
@@ -826,15 +755,11 @@ function step(g, ix = 0, iy = 0, act = 0) {
         if (i >= 0) { stones.splice(i, 1); g.ring--; ground.push(e); }
       }
       if (burn && !e.bolide && !(e.safe > 0) && d - size - e.r < burn) scorched.push(e);
-      if (heart && !e.bolide) { if (d - size - e.r < px(g, HEART_REACH)) { e.near = (e.near ?? 0) + STEP * pace; if (e.near > HEART_TIME) { e.near = 0; burnt.push(e); } } else e.near = 0; }
       if (g.embers.length && !e.safe && !e.bolide && g.embers.some((q) => hypot(q.x - e.x, q.y - e.y) < e.r + px(g, TRAIL_WIDE))) burnt.push(e);
       if (g.ram > 0 && !e.bolide && touches(g, e, 0)) {
         // Таран бьёт одну планету за рывок. Равная разбивается сразу, а большая сначала трескается
-        // Живая комета пробивает всех насквозь
-        const through = has(g, 'comet');
-        if (!through) g.ram = 0;
-        g.safe = Math.max(g.safe, 0.6);
-        if (e.tier > g.stage && !e.cracked && !through) split = e; else smashed.push(e);
+        g.ram = 0; g.safe = Math.max(g.safe, 0.6);
+        if (e.tier > g.stage && !e.cracked) split = e; else smashed.push(e);
       } else if (g.shield > 0 && !e.bolide && touches(g, e, -px(g, 5))) {
         // От щита отскакивают, а о шипы бьются: равные сразу, большие со второго удара, как от тарана
         if (level(g, 'spikes') && !e.safe) { if (e.tier > g.stage && !e.cracked) pricked.push(e); else { smashed.push(e); continue; } }
@@ -843,9 +768,9 @@ function step(g, ix = 0, iy = 0, act = 0) {
         e.vx = -(dx / d) * away; e.vy = -(dy / d) * away; e.back = true;
       } else if (!hit && g.safe <= 0 && touches(g, e, px(g, 1.5))) hit = e;
     } else if (e.lock <= 0) {
-      const gap = d - size - e.r, near = e.kind === 'gold' ? Math.min(pull, px(g, 20)) : pull;
+      const gap = d - size - e.r, shy = e.kind === 'gold' || isFind(e), near = shy ? Math.min(pull, px(g, 20)) : pull;
       if (gap < near) {
-        const lv = e.kind === 'gold' ? 0 : strong, far = Math.max(0, gap) / near, k = px(g, PULL_FORCE + PULL_MORE * lv) * (1 - (lv ? far * far : far)) * STEP;
+        const lv = shy ? 0 : strong, far = Math.max(0, gap) / near, k = px(g, PULL_FORCE + PULL_MORE * lv) * (1 - (lv ? far * far : far)) * STEP;
         e.x += (dx / d) * k; e.y += (dy / d) * k;
         // Сильное притяжение гасит собственный полёт камня, чтобы он не проскочил мимо
         if (lv && e.kind === 'rock' && !e.call) { e.vx *= 1 - PULL_CALM * lv; e.vy *= 1 - PULL_CALM * lv; }
@@ -862,7 +787,7 @@ function step(g, ix = 0, iy = 0, act = 0) {
     hurt(g, e, events, true); e.safe = AURA_BITE;
     if (e.tier > g.stage) { e.vx *= AURA_DRAG; e.vy *= AURA_DRAG; } else { e.vx = (x / d) * px(g, AURA_PUSH); e.vy = (y / d) * px(g, AURA_PUSH); }
   }
-  if (burn && g.boss && !g.auraBoss && exposed(g.boss) && hypot(g.boss.x - g.x, g.boss.y - g.y) - g.boss.r - size < burn) { g.auraBoss = true; wound(g, 1, events); }
+  if (burn && g.boss && !g.boon.boss && exposed(g.boss) && hypot(g.boss.x - g.x, g.boss.y - g.y) - g.boss.r - size < burn) { g.boon.boss = true; wound(g, 1, events); }
   for (const e of ground) grind(g, e, events);
   for (const e of struck) hurt(g, e, events); // осколки от осколков уже не острые, иначе цепочка не кончалась бы
   clashes(g, events);
@@ -892,13 +817,14 @@ function step(g, ix = 0, iy = 0, act = 0) {
   for (const e of smashed) {
     if (e.gone) continue;
     const ram = isDanger(g, e);
-    e.gone = true; if (ram) g.broke++;
+    e.gone = true;
     shatter(g, e, ram ? RAM_BITS : BREAK_BITS + (e.cracked ? 0 : CRACK_BITS), true);
     events.push({ type: 'smash', ram, x: e.x, y: e.y, r: e.r, tier: e.tier, variant: e.variant, parade: !!e.parade });
   }
   if (smashed.length) g.things = g.things.filter((e) => !e.gone);
 
   for (const e of eaten) {
+    if (isFind(e)) { take(g, events, e); continue; }
     if (e.kind === 'comet' || e.kind === 'gold') {
       const gold = e.kind === 'gold', points = (gold ? 250 : 100) * (g.stage + 1);
       g.dust += gold ? GOLD_DUST : COMET_DUST; g.score += points;
@@ -906,9 +832,7 @@ function step(g, ix = 0, iy = 0, act = 0) {
       continue;
     }
     g.stones.push({ r: e.r, kind: e.kind, tier: e.tier, variant: e.variant });
-    const worth = has(g, 'greed') ? 2 : 1;
-    g.got += worth; g.total++;
-    if (has(g, 'ring') && g.ring < ringMost(g) && ++g.ringGot >= RING_EACH) { g.ringGot = 0; g.ring++; events.push({ type: 'ringUp' }); }
+    g.got++; g.total++;
     // За камни, которые уже собирали до удара, очков нет: врезаться нарочно невыгодно
     if (!e.used) { g.streak = g.time - g.lastEat < COMBO_GAP ? g.streak + 1 : 1; g.lastEat = g.time; }
     const twice = g.event?.kind === 'double' ? 2 + level(g, 'hour') : 1, points = e.used ? 0 : Math.round(10 * (g.stage + 1) * twice * comboOf(g));
@@ -920,23 +844,18 @@ function step(g, ix = 0, iy = 0, act = 0) {
       if (Math.floor(g.charge / one) > had) events.push({ type: 'charged' });
     }
     events.push({ type: 'eat', x: e.x, y: e.y, thing: e, points, got: g.got, k: Math.min(1, g.got / needOf(g.stage)) });
-    if (g.cracked) g.healed++; // жадность лечение не удваивает
+    if (g.cracked && ++g.healed >= healNeed(g)) { g.cracked = false; events.push({ type: 'heal' }); }
   }
-  if (g.cracked && g.healed >= healNeed(g) && (!g.gifts.length || mended(g))) { g.cracked = false; events.push({ type: 'heal' }); }
   if (eaten.length) { const gone = new Set(eaten); g.things = g.things.filter((e) => !gone.has(e)); }
 
-  if (g.broke && has(g, 'surge')) for (const key of g.skills) {
-    const cut = Math.min(g.waits[key], SURGE * g.broke, waitOf(g, key) * SURGE_MOST - (g.cuts[key] ?? 0));
-    if (cut > 0) { g.waits[key] -= cut; g.cuts[key] = (g.cuts[key] ?? 0) + cut; }
-  }
   if (g.got >= needOf(g.stage)) grow(g, events);
   happen(g, events);
   if (g.over) return events;
   fight(g, events, pace);
   if (g.over) return events;
   prey(g);
+  luck(g, events);
   populate(g, events.some((e) => e.type === 'grow'));
-  giveOffer(g, events);
   return events;
 }
 
@@ -946,10 +865,10 @@ function spots(g, events) {
     g.rush = Math.max(0, g.rush - STEP);
     const last = g.embers[g.embers.length - 1];
     if (level(g, 'trail') && (!last || last.t < TRAIL_TIME - 0.2 || hypot(last.x - g.x, last.y - g.y) > px(g, TRAIL_GAP))) g.embers.push({ x: g.x, y: g.y, t: TRAIL_TIME });
-    if (level(g, 'tow')) for (const e of g.things) if (e.lock <= 0 && e.kind !== 'gold' && !isDanger(g, e) && hypot(e.x - g.x, e.y - g.y) < px(g, TOW_REACH)) call(e, 0.8);
+    if (level(g, 'tow')) for (const e of g.things) if (e.lock <= 0 && e.kind !== 'gold' && !isFind(e) && !isDanger(g, e) && hypot(e.x - g.x, e.y - g.y) < px(g, TOW_REACH)) call(e, 0.8);
   }
-  // Хвост живой кометы горит всегда, но короче, чем след рывка
-  if (g.rush <= 0 && has(g, 'comet')) { const last = g.embers[g.embers.length - 1]; if (!last || hypot(last.x - g.x, last.y - g.y) > px(g, TRAIL_GAP)) g.embers.push({ x: g.x, y: g.y, t: COMET_TAIL }); }
+  // Находка «огненный след»: горит всё, что осталось позади, даже без рывка
+  if (g.rush <= 0 && has(g, 'trail')) { const last = g.embers[g.embers.length - 1]; if (!last || hypot(last.x - g.x, last.y - g.y) > px(g, TRAIL_GAP)) g.embers.push({ x: g.x, y: g.y, t: FIND_TAIL }); }
   for (const q of g.embers) q.t -= STEP;
   if (g.embers.some((q) => q.t <= 0)) g.embers = g.embers.filter((q) => q.t > 0);
   if (g.hole && (g.hole.t -= STEP) <= 0) {
@@ -968,7 +887,7 @@ function spots(g, events) {
 function blast(g, x, y, reach, events) {
   if (g.boss && hypot(g.boss.x - x, g.boss.y - y) < px(g, reach) + g.boss.r) wound(g, 1, events);
   for (const e of g.things.filter((t) => t.kind === 'body' && !t.bolide && isDanger(g, t) && hypot(t.x - x, t.y - y) < px(g, reach) + t.r)) {
-    e.gone = true; g.broke++;
+    e.gone = true;
     shatter(g, e, BREAK_BITS, true);
     events.push({ type: 'clash', x: e.x, y: e.y, r: e.r, tier: e.tier, variant: e.variant, dead: true });
   }
@@ -976,7 +895,7 @@ function blast(g, x, y, reach, events) {
 }
 // Меняет полёт тела, которое попало к дыре или заметило приманку. Отвечает, держит ли его дыра
 function lure(g, e, sunk) {
-  if (e.bolide || e.kind === 'comet' || e.kind === 'gold') return false;
+  if (e.bolide || e.kind === 'comet' || e.kind === 'gold' || isFind(e)) return false;
   const red = isDanger(g, e);
   if (g.hole && !e.call && (!red || level(g, 'hole') > 1)) {
     const x = g.hole.x - e.x, y = g.hole.y - e.y, d = hypot(x, y) || 1, far = d * zoomOf(g.stage);
@@ -1025,7 +944,7 @@ function hurt(g, e, events, own = false) {
   if (e.safe > 0) return;
   const dead = !!e.cracked;
   e.cracked = true; e.safe = 1;
-  if (dead) { e.gone = true; if (own && isDanger(g, e)) g.broke++; }
+  if (dead) e.gone = true;
   shatter(g, e, dead ? BREAK_BITS : CRACK_BITS, own);
   events.push({ type: 'clash', x: e.x, y: e.y, r: e.r, tier: e.tier, variant: e.variant, dead });
 }
@@ -1057,21 +976,11 @@ function clashes(g, events) {
 }
 
 function crash(g, e, events) {
-  const dx = g.x - e.x, dy = g.y - e.y, d = hypot(dx, dy) || 1, size = girth(g);
-  // Панцирь принимает удар на себя: ни трещины, ни потерянных камней
-  if (has(g, 'crust') && g.crust <= 0) {
-    g.crust = crustTime(g); g.safe = SAFE_TIME;
-    g.vx = (dx / d) * px(g, 150); g.vy = (dy / d) * px(g, 150);
-    if (!e.bolide) { e.vx = -(dx / d) * px(g, 60); e.vy = -(dy / d) * px(g, 60); }
-    events.push({ type: 'shell', x: (g.x + e.x) / 2, y: (g.y + e.y) / 2 });
-    if (paired(g, 'aura')) { glow(g); events.push({ type: 'aura', x: g.x, y: g.y }); }
-    return events;
-  }
   g.hits++;
+  const dx = g.x - e.x, dy = g.y - e.y, d = hypot(dx, dy) || 1, size = girth(g);
   // Ровеснику достаётся тоже, а тому, кто намного больше, всё равно
   if (!e.bolide && size >= e.r * EDIBLE) { hurt(g, e, events); g.things = g.things.filter((t) => !t.gone); }
-  // Близнец погибает вместо игрока, и только потом идут запасные жизни
-  const twin = g.cracked && g.buddy, saved = g.cracked && (!!twin || g.lives > 0);
+  const saved = g.cracked && g.lives > 0;
   if (g.cracked && !saved) {
     g.over = true;
     events.push({ type: 'dead', x: g.x, y: g.y, stones: g.stones });
@@ -1084,8 +993,8 @@ function crash(g, e, events) {
   });
   events.push({ type: 'crash', x: (g.x + e.x) / 2, y: (g.y + e.y) / 2, lost: g.got });
   if (saved) {
-    if (twin) { events.push({ type: 'buddyDead', x: twin.x, y: twin.y }); g.buddy = null; g.buddyAt = g.time + BUDDY_BACK; } else { g.lives--; events.push({ type: 'saved' }); }
-    if (!twin && level(g, 'wave')) { blast(g, g.x, g.y, WAVE_REACH, events); events.push({ type: 'wave' }); }
+    g.lives--; events.push({ type: 'saved' });
+    if (level(g, 'wave')) { blast(g, g.x, g.y, WAVE_REACH, events); events.push({ type: 'wave' }); }
   }
   g.stones = []; g.got = 0; g.streak = 0;
   g.cracked = true; g.crackAt = g.time; g.healed = 0; g.safe = saved ? SAFE_TIME * 2 : SAFE_TIME;
@@ -1100,7 +1009,7 @@ function grow(g, events) {
   g.dust += STAGE_DUST;
   g.stage++; g.stones = []; g.got = 0; g.safe = Math.max(2.2 * (1 - SAFE_LESS * pressOf(g)), g.shield);
   // Рост затягивает трещину, но с большим древом он так част, что свежая остаётся
-  if (mended(g)) g.cracked = false;
+  if (g.time - g.crackAt >= GROW_HEAL * pressOf(g)) g.cracked = false;
   g.grownAt = g.time; g.waveEnd = g.time + WAVE_TIME * (1 - WAVE_LESS * pressOf(g)); g.nextFoe = g.time + WAVE_GAP;
   // Масштаб сменился, но на экране всё должно остаться на своих местах и лететь
   // с прежней скоростью: растягиваем мир во столько же раз, во сколько отъехала камера
@@ -1115,7 +1024,7 @@ function grow(g, events) {
   g.things = g.things.filter((e) => e.kind !== 'rock');
   // Из тел, что были опасны, а теперь съедобны, остаются ближайшие: это награда,
   // но на широком экране их не должно хватать на целый этап
-  for (const e of g.things) if (e.kind === 'comet' || e.kind === 'gold') e.r = cometSize(g);
+  for (const e of g.things) if (e.kind === 'comet' || e.kind === 'gold' || isFind(e)) e.r = cometSize(g);
   const prey = g.things.filter((e) => e.kind === 'body' && !isDanger(g, e)).sort((a, b) => hypot(a.x - g.x, a.y - g.y) - hypot(b.x - g.x, b.y - g.y));
   const extra = new Set(prey.slice(PREY));
   g.things = g.things.filter((e) => !extra.has(e));
@@ -1129,11 +1038,11 @@ function grow(g, events) {
   }
 }
 
-return { STEP, sin, cos, STAGES, SUN, needOf, traitOf, UPGRADES, SKILLS, STAGE_DUST, SHIELD_TIME, PULSE_REACH, SLOW_TIME, HOLE_TIME, HOLE_REACH, BAIT_TIME, comboOf, MOON_ORBIT, MOON_SIZE, skillsIn, chargesOf, chargesReady, canUse, readyPart, slowOf, moonsOf, healNeed, crackTime, SWELL, SAFE_TIME, EVENTS, TIDE_TIME, DOUBLE_TIME, NOVA_TIME, NOVA_REACH, PARADE, tideTime, paradeSize, STRIKE_NEED, COMET_DUST, GOLD_DUST, LANE_TIME, BOSSES, BOSS_AIM, BOSS_MARK, BOSS_PULL, BOSS_DUST, ARMS, LOOSE, GIFTS, PRICES, unlocked, canOpen, tidy, GIFT_PAIRS, ACTIVE, GIFT_AT, GIFT_READ, GIFT_SIZE, BUDDY_SIZE, RING_STONE, ringMost, ringSpots, crustTime, auraTime, auraReach, FROST_REACH, armOf, isSuper, has, mateOf, paired, radiusOf, screenRadius, zoomOf, createGame, isDanger, bolideTier, exposed, bulk, strikeNeed, strikesMax, canStrike, strikeable, aim, become, step };
+return { STEP, sin, cos, STAGES, SUN, needOf, traitOf, UPGRADES, SKILLS, STAGE_DUST, SHIELD_TIME, PULSE_REACH, SLOW_TIME, HOLE_TIME, HOLE_REACH, BAIT_TIME, comboOf, MOON_ORBIT, MOON_SIZE, skillsIn, chargesOf, chargesReady, canUse, readyPart, slowOf, moonsOf, healNeed, SWELL, SAFE_TIME, EVENTS, TIDE_TIME, DOUBLE_TIME, NOVA_TIME, NOVA_REACH, PARADE, tideTime, paradeSize, STRIKE_NEED, COMET_DUST, GOLD_DUST, LANE_TIME, BOSSES, BOSS_AIM, BOSS_MARK, BOSS_PULL, BOSS_DUST, FINDS, FIND_TIME, has, RING_STONE, ringSpots, BUDDY_SIZE, AURA_REACH, FROST_REACH, radiusOf, screenRadius, zoomOf, createGame, isDanger, bolideTier, exposed, bulk, strikeNeed, strikesMax, canStrike, strikeable, aim, step };
 })();
 const $medals = (() => {
 // Ачивки: за что даются и сколько приносят пыли. Счётчики копятся за все партии.
-const { SUN, STAGES, PRICES } = $engine;
+const { SUN, STAGES } = $engine;
 
 // ключ, рисунок, счётчик, сколько нужно, награда
 const MEDALS = [
@@ -1146,7 +1055,7 @@ const MEDALS = [
   ['sun', 'start', 'far', SUN, 50], ['galaxy', 'start', 'far', STAGES - 1, 100], ['universe', 'start', 'far', 32, 300], ['endless', 'start', 'far', 47, 1000],
   ['clean', 'shield', 'clean', SUN, 150], ['long', 'slow', 'time', 600, 200],
   ['boss1', 'strike', 'boss', 1, 100], ['boss2', 'spikes', 'boss', 10, 400], ['king', 'gold', 'king', 1, 300],
-  ['runs', 'dash', 'runs', 25, 100], ['tree1', 'dust', 'nodes', 1, 10], ['tree2', 'dust', 'nodes', 5, 500], ['tree3', 'dust', 'nodes', Object.keys(PRICES).length, 1000],
+  ['runs', 'dash', 'runs', 25, 100], ['tree1', 'dust', 'nodes', 1, 10], ['tree2', 'dust', 'nodes', 32, 500], ['tree3', 'dust', 'nodes', 60, 1000],
 ].map(([key, icon, stat, need, dust]) => ({ key, icon, stat, need, dust }));
 const STATS = [...new Set(MEDALS.map((m) => m.stat))];
 
@@ -1186,11 +1095,11 @@ return { MEDALS, STATS, award, watcher };
 })();
 const $save = (() => {
 // Перенос прогресса между устройствами: что едет и как соединяется с тем, что уже есть
-const { UPGRADES, tidy } = $engine;
+const { UPGRADES } = $engine;
 const { MEDALS, STATS } = $medals;
 
 const count = (v, max = 1e9) => (Number.isSafeInteger(v) && v > 0 ? Math.min(v, max) : 0);
-// Прогресс у версий не пересекается: из прежней берутся только язык, звук и имя
+// Прогресс у пробной версии свой: из прежней берутся только язык, звук и имя
 const CARRY = ['lang', 'mute', 'music', 'name'];
 function carry(old) {
   const got = {};
@@ -1199,11 +1108,8 @@ function carry(old) {
   if (old.best > 0) got.veteran = true;
   return got;
 }
-// Первые дни (0.17 и 0.17.1) новая версия брала из прежней пыль и ачивки. Такое сохранение один раз
-// начинается заново, а рекорд, набранный уже в новой, остаётся
-const ownStart = (save) => (save.own || !save.veteran ? { own: true } : { own: true, dust: 0, open: [], up: {}, stat: {}, medals: [] });
-function packSave({ open, token, name, up, dust, best, far, skill, skill2, sent, stat, medals }) {
-  return JSON.stringify({ open, token, name, up, dust, best, far, skill, skill2, sent, stat, medals });
+function packSave({ token, name, up, dust, best, far, skill, skill2, sent, stat, medals }) {
+  return JSON.stringify({ token, name, up, dust, best, far, skill, skill2, sent, stat, medals });
 }
 // Присланному не верим на слово: берём только понятные поля. Из двух сохранений остаётся лучшее,
 // поэтому перенос ничего не отнимает. На негодные данные отвечает null
@@ -1221,22 +1127,22 @@ function mergeSave(mine, text) {
   const pick = (theirs, own) => (typeof theirs === 'string' && up[theirs] ? theirs : own);
   const sent = o.sent && /^\d{4}-\d\d-\d\d$/.test(o.sent.day) && count(o.sent.score) ? { day: o.sent.day, score: o.sent.score } : null;
   return {
-    open: tidy([...(mine.open ?? []), ...(Array.isArray(o.open) ? o.open : [])]), token: o.token, up, sent, stat, medals: MEDALS.map((m) => m.key).filter((key) => got.includes(key) || mine.medals?.includes(key)),
+    token: o.token, up, sent, stat, medals: MEDALS.map((m) => m.key).filter((key) => got.includes(key) || mine.medals?.includes(key)),
     name: typeof o.name === 'string' && /^[A-ZА-ЯЁ0-9 -]{2,14}$/.test(o.name) ? o.name : mine.name,
     skill: pick(o.skill, mine.skill), skill2: pick(o.skill2, mine.skill2),
     dust: Math.max(mine.dust, count(o.dust)), best: Math.max(mine.best, count(o.best)), far: Math.max(mine.far, count(o.far, 999)),
   };
 }
 
-return { carry, ownStart, packSave, mergeSave };
+return { carry, packSave, mergeSave };
 })();
 const $replay = (() => {
 // Запись партии: какой мир, какие улучшения и куда вели палец на каждом шаге.
 // По ней сервер рекордов сам переигрывает партию и считает очки.
-const { createGame, step, sin, cos, UPGRADES, skillsIn, tidy } = $engine;
+const { createGame, step, sin, cos, UPGRADES, skillsIn } = $engine;
 
 // Меняйте номер при любой правке правил в engine.js: старые записи иначе не сойдутся
-const RULES = 16;
+const RULES = 17;
 const ANGLES = 128, POWERS = 7, RUN = 31;
 const MAX_STEPS = 60 * 60 * 60; // час игры
 const VIEW = { minW: 216, minH: 350, max: 2600, changes: 40 };
@@ -1260,7 +1166,7 @@ function decode(code) {
   return [COS[i] * power, SIN[i] * power, act];
 }
 
-const newTape = (seed, view, up, open = []) => ({ seed, up: { ...up }, open: [...open], view: { ...view }, views: [], runs: [], steps: 0 });
+const newTape = (seed, view, up) => ({ seed, up: { ...up }, view: { ...view }, views: [], runs: [], steps: 0 });
 function tapeStep(tape, code) {
   const last = tape.runs.length - 1;
   // Одинаковые шаги подряд складываются: в одном числе код и длина до 31
@@ -1289,23 +1195,20 @@ function unpack(text) {
 const whole = (v, a, b) => Number.isInteger(v) && v >= a && v <= b;
 const goodView = (v) => v && whole(v.w, VIEW.minW, VIEW.max) && whole(v.h, VIEW.minH, VIEW.max);
 // Проверяет запись и переигрывает партию. На негодную запись отвечает null
-function replay({ seed, up = {}, open = [], view, views = [], log }) {
+function replay({ seed, up = {}, view, views = [], log }) {
   if (typeof log !== 'string' || !goodView(view) || !Array.isArray(views) || views.length > VIEW.changes) return null;
   const clean = {};
   for (const [key, level] of Object.entries(up)) {
     if (!Object.prototype.hasOwnProperty.call(UPGRADES, key) || !whole(level, 0, UPGRADES[key].length)) return null;
     clean[key] = level;
   }
-  // Открытые камни: только настоящие, без повторов и без пропусков внутри рукава
-  const got = tidy(open);
-  if (!Array.isArray(open) || got.length !== open.length) return null;
   // В партию берут одну способность, а две только со «Вторым местом»
   if (skillsIn(clean).length > (clean.slot ? 2 : 1)) return null;
   for (const v of views) if (!Array.isArray(v) || !whole(v[0], 0, MAX_STEPS) || !goodView({ w: v[1], h: v[2] })) return null;
   let runs;
   try { runs = unpack(log); } catch { return null; }
   if (runs.reduce((a, v) => a + (v & RUN), 0) > MAX_STEPS) return null;
-  const g = createGame({ seed, view: { w: view.w, h: view.h }, up: clean, open: got });
+  const g = createGame({ seed, view: { w: view.w, h: view.h }, up: clean });
   let n = 0, next = 0;
   for (const v of runs) {
     const [ix, iy, act] = decode(v >> 5);
@@ -1329,7 +1232,6 @@ const LIVE = 'https://script.google.com/macros/s/AKfycbz6TkBPn837dR9PoNwRgAZqnfI
 const local = ['localhost', '127.0.0.1'].includes(location.hostname) && !location.hash.includes('live');
 const API = local ? 'http://localhost:5190' : LIVE;
 
-// trial: у новой версии на сервере своя таблица и свои коды переноса
 async function ask(body, wait = 25000) {
   const stop = new AbortController(), timer = setTimeout(() => stop.abort(), wait);
   try {
@@ -1346,7 +1248,7 @@ return { API, ask, newToken };
 })();
 const $i18n = (() => {
 // Номер версии в углу меню. Должен совпадать с package.json, за этим следит тест
-const VERSION = '0.17.2';
+const VERSION = '0.18';
 const TEXT = {
   ru: {
     title: 'КОСМОКОМ', tagline: 'ИЗ КАМЕШКА В ГАЛАКТИКУ', play: 'ИГРАТЬ', again: 'ЕЩЁ РАЗ', resume: 'ПРОДОЛЖИТЬ',
@@ -1355,14 +1257,14 @@ const TEXT = {
     hintTouch: 'ВЕДИ ПАЛЬЦЕМ, КУДА ЛЕТЕТЬ', hintMouse: 'ЛЕТИ ЗА МЫШЬЮ', hintEat: 'СОБИРАЙ МЕЛКИЕ КАМНИ',
     hintRed: 'ОТ КРАСНЫХ УВОРАЧИВАЙСЯ!', hintNew: 'В ЗЕЛЁНОМ КРУГЕ? РАЗБЕЙ ЕЁ!',
     shower: 'МЕТЕОРНЫЙ ДОЖДЬ! ЛОВИ!', comet: 'КОМЕТА! ДОГОНИ ЕЁ', comets: 'ДВЕ КОМЕТЫ! ЛОВИ ОБЕ', gold: 'ЗОЛОТОЙ АСТЕРОИД! ДОГОНИ!', bolide: 'БОЛИД! УЙДИ С ЛИНИИ',
-    mending: 'ТРЕЩИНА ЗАРАСТАЕТ: БЕРЕГИСЬ', cracked: 'ТРЕЩИНА! СОБЕРИ ЕЩЁ {0}, ИНАЧЕ СМЕРТЬ', healed: 'ТРЕЩИНА ЗАТЯНУЛАСЬ',
+    cracked: 'ТРЕЩИНА! СОБЕРИ ЕЩЁ {0}, ИНАЧЕ СМЕРТЬ', healed: 'ТРЕЩИНА ЗАТЯНУЛАСЬ',
     dead: 'ТЫ РАЗБИЛСЯ', stones: 'КАМНЕЙ {0} · ВРЕМЯ {1}', record: 'НОВЫЙ РЕКОРД!',
     share: 'ПОДЕЛИТЬСЯ', copied: 'РЕЗУЛЬТАТ СКОПИРОВАН', copyFail: 'НЕ УДАЛОСЬ СКОПИРОВАТЬ', toMenu: 'В МЕНЮ',
     names: ['АСТЕРОИД', 'БОЛЬШОЙ АСТЕРОИД', 'ЛУНА', 'МАРС', 'ЗЕМЛЯ', 'НЕПТУН', 'ЮПИТЕР', 'СОЛНЦЕ', 'КРАСНЫЙ ГИГАНТ', 'НЕЙТРОННАЯ ЗВЕЗДА', 'ЧЁРНАЯ ДЫРА', 'ГАЛАКТИКА'],
     traits: ['НО ЭТО ТОЛЬКО НАЧАЛО!', 'ТВОЁ ПРИТЯЖЕНИЕ СТАЛО СИЛЬНЕЕ', 'ТЫ СТАЛ БЫСТРЕЕ', 'ВСЁ МЕЛКОЕ ЛЕТИТ К ТЕБЕ', 'НО И ЭТО НЕ КОНЕЦ!'],
     forms: ['СИГАРА','СОМБРЕРО','ВОДОВОРОТ','ЧЁРНЫЙ ГЛАЗ','ПОДСОЛНУХ','АНДРОМЕДА','ВЕРТУШКА','АНТЕННЫ','КОЛЕСО ТЕЛЕГИ','ГОЛОВАСТИК','МЕССЬЕ 87','АЛКИОНЕЙ','ДВОЙНАЯ ГАЛАКТИКА','КВАЗАР','СКОПЛЕНИЕ ГАЛАКТИК','СВЕРХСКОПЛЕНИЕ','ВЕЛИКАЯ СТЕНА','КОСМИЧЕСКАЯ ПАУТИНА','ТЁМНАЯ МАТЕРИЯ','ТЁМНАЯ ЭНЕРГИЯ','ВСЕЛЕННАЯ','ЧЕРВОТОЧИНА','ЗЕРКАЛЬНЫЙ МИР','МУЛЬТИВСЕЛЕННАЯ','БОЛЬШОЙ ВЗРЫВ','НАЧАЛО ВРЕМЕНИ','ПЕТЛЯ ВРЕМЕНИ','СУПЕРСТРУНА','ПЯТОЕ ИЗМЕРЕНИЕ','ДЕСЯТОЕ ИЗМЕРЕНИЕ','СЕРДЦЕ ПУСТОТЫ','ПОЖИРАТЕЛЬ МИРОВ','ТВОРЕЦ МИРОВ','АБСОЛЮТ','ВЕЧНОСТЬ','БЕСКОНЕЧНОСТЬ','БЕСКОНЕЧНОСТЬ ПЛЮС ОДИН','ДАЛЬШЕ НЕКУДА','НЕТ, ЕСТЬ КУДА','БОЛЬШЕ ВСЕГО','ЕЩЁ БОЛЬШЕ','СЛИШКОМ БОЛЬШОЙ','НЕ ВЛЕЗАЮ В ЭКРАН','ФИЗИКИ В ШОКЕ','КОСМОС ПРОСИТ ПОЩАДЫ','ТУТ БЫЛ ТЫ','АВТОР НЕ ОЖИДАЛ','ТОЧНО КОНЕЦ'],
-    medals: {'rocks1':['ПЕРВЫЕ КРОХИ','СОБЕРИ 200 КАМНЕЙ'],'rocks2':['КОЛЛЕКЦИОНЕР','СОБЕРИ 3000 КАМНЕЙ'],'rocks3':['ПЫЛЕСОС','СОБЕРИ 20000 КАМНЕЙ'],'smash1':['КРУШИТЕЛЬ','РАЗБЕЙ ПЛАНЕТУ'],'smash2':['ГРОЗА ПЛАНЕТ','РАЗБЕЙ 100 ПЛАНЕТ'],'smash3':['КОНЕЦ СВЕТА','РАЗБЕЙ 1000 ПЛАНЕТ'],'strike1':['МОЛНИЯ','РАЗБЕЙ ПЛАНЕТУ УДАРОМ'],'strike2':['ГРОМОВЕРЖЕЦ','50 УДАРОВ ПО ПЛАНЕТАМ'],'combo':['КОМБО','3 ПЛАНЕТЫ ЗА 4 СЕКУНДЫ'],'parade':['ПАРАД ОТМЕНЯЕТСЯ','РАЗБЕЙ ВЕСЬ ПАРАД ПЛАНЕТ'],'comet1':['ЛОВЕЦ КОМЕТ','ПОЙМАЙ КОМЕТУ'],'comet2':['АСТРОНОМ','ПОЙМАЙ 30 КОМЕТ'],'gold':['ЗОЛОТАЯ ЛИХОРАДКА','ПОЙМАЙ ЗОЛОТОЙ АСТЕРОИД'],'nova':['ПОГОРЕЛЕЦ НАОБОРОТ','УЙДИ ОТ 5 СВЕРХНОВЫХ'],'heal':['КАК НОВЕНЬКИЙ','ЗАЛЕЧИ 10 ТРЕЩИН'],'sun':['ДА БУДЕТ СВЕТ','ДОРАСТИ ДО СОЛНЦА'],'galaxy':['ЗВЁЗДНЫЙ ДОМ','ДОРАСТИ ДО ГАЛАКТИКИ'],'universe':['ВСЁ СУЩЕЕ','ДОРАСТИ ДО ВСЕЛЕННОЙ'],'endless':['И ДАЛЬШЕ!','ДОРАСТИ ДО БЕСКОНЕЧНОСТИ'],'clean':['НИ ЦАРАПИНЫ','СТАНЬ СОЛНЦЕМ БЕЗ УДАРОВ'],'long':['ДОЛГОЖИТЕЛЬ','10 МИНУТ В ОДНОЙ ПАРТИИ'],'boss1':['ОХОТНИК НА БОССОВ','ПОБЕДИ БОССА'],'boss2':['ГРОЗА БОССОВ','ПОБЕДИ 10 БОССОВ'],'king':['ПЕРЕВОРОТ','ПОБЕДИ КОРОЛЯ'],'runs':['ЕЩЁ РАЗОЧЕК','СЫГРАЙ 25 ПАРТИЙ'],'tree1':['ПЕРВЫЙ ШАГ','ОТКРОЙ КАМЕНЬ ЗА ПЫЛЬ'],'tree2':['САДОВНИК','ОТКРОЙ 5 КАМНЕЙ ЗА ПЫЛЬ'],'tree3':['ХОЗЯИН ГАЛАКТИКИ','ОТКРОЙ ВСЕ КАМНИ']},
-    how: ['ВЕДИ ПАЛЬЦЕМ ИЛИ МЫШЬЮ И СОБИРАЙ КАМНИ. НАБЕРЁШЬ ПОЛОСКУ - ВЫРАСТЕШЬ','ПЛАНЕТЫ В ЗЕЛЁНОМ КРУГЕ МЕНЬШЕ ТЕБЯ. ВРЕЗАЙСЯ И СОБИРАЙ ОСКОЛКИ!','КРАСНЫЕ ОПАСНЫ. УВОРАЧИВАЙСЯ!','УДАР О КРАСНУЮ - ТРЕЩИНА. ВТОРОЙ УДАР - КОНЕЦ. КАМНИ ЛЕЧАТ ТРЕЩИНУ','СОБРАЛ 40 КАМНЕЙ - ЗАРЯД ГОТОВ. НАЖМИ НА КРАСНУЮ, И ОНА РАЗОБЬЁТСЯ'],
+    medals: {'rocks1':['ПЕРВЫЕ КРОХИ','СОБЕРИ 200 КАМНЕЙ'],'rocks2':['КОЛЛЕКЦИОНЕР','СОБЕРИ 3000 КАМНЕЙ'],'rocks3':['ПЫЛЕСОС','СОБЕРИ 20000 КАМНЕЙ'],'smash1':['КРУШИТЕЛЬ','РАЗБЕЙ ПЛАНЕТУ'],'smash2':['ГРОЗА ПЛАНЕТ','РАЗБЕЙ 100 ПЛАНЕТ'],'smash3':['КОНЕЦ СВЕТА','РАЗБЕЙ 1000 ПЛАНЕТ'],'strike1':['МОЛНИЯ','РАЗБЕЙ ПЛАНЕТУ УДАРОМ'],'strike2':['ГРОМОВЕРЖЕЦ','50 УДАРОВ ПО ПЛАНЕТАМ'],'combo':['КОМБО','3 ПЛАНЕТЫ ЗА 4 СЕКУНДЫ'],'parade':['ПАРАД ОТМЕНЯЕТСЯ','РАЗБЕЙ ВЕСЬ ПАРАД ПЛАНЕТ'],'comet1':['ЛОВЕЦ КОМЕТ','ПОЙМАЙ КОМЕТУ'],'comet2':['АСТРОНОМ','ПОЙМАЙ 30 КОМЕТ'],'gold':['ЗОЛОТАЯ ЛИХОРАДКА','ПОЙМАЙ ЗОЛОТОЙ АСТЕРОИД'],'nova':['ПОГОРЕЛЕЦ НАОБОРОТ','УЙДИ ОТ 5 СВЕРХНОВЫХ'],'heal':['КАК НОВЕНЬКИЙ','ЗАЛЕЧИ 10 ТРЕЩИН'],'sun':['ДА БУДЕТ СВЕТ','ДОРАСТИ ДО СОЛНЦА'],'galaxy':['ЗВЁЗДНЫЙ ДОМ','ДОРАСТИ ДО ГАЛАКТИКИ'],'universe':['ВСЁ СУЩЕЕ','ДОРАСТИ ДО ВСЕЛЕННОЙ'],'endless':['И ДАЛЬШЕ!','ДОРАСТИ ДО БЕСКОНЕЧНОСТИ'],'clean':['НИ ЦАРАПИНЫ','СТАНЬ СОЛНЦЕМ БЕЗ УДАРОВ'],'long':['ДОЛГОЖИТЕЛЬ','10 МИНУТ В ОДНОЙ ПАРТИИ'],'boss1':['ОХОТНИК НА БОССОВ','ПОБЕДИ БОССА'],'boss2':['ГРОЗА БОССОВ','ПОБЕДИ 10 БОССОВ'],'king':['ПЕРЕВОРОТ','ПОБЕДИ КОРОЛЯ'],'runs':['ЕЩЁ РАЗОЧЕК','СЫГРАЙ 25 ПАРТИЙ'],'tree1':['ПЕРВЫЙ ШАГ','ОТКРОЙ УЛУЧШЕНИЕ'],'tree2':['САДОВНИК','ОТКРОЙ 32 УЛУЧШЕНИЯ'],'tree3':['ХОЗЯИН ГАЛАКТИКИ','ОТКРОЙ ВСЁ ДРЕВО']},
+    how: ['ВЕДИ ПАЛЬЦЕМ ИЛИ МЫШЬЮ И СОБИРАЙ КАМНИ. НАБЕРЁШЬ ПОЛОСКУ - ВЫРАСТЕШЬ','ПЛАНЕТЫ В ЗЕЛЁНОМ КРУГЕ МЕНЬШЕ ТЕБЯ. ВРЕЗАЙСЯ И СОБИРАЙ ОСКОЛКИ!','КРАСНЫЕ ОПАСНЫ. УВОРАЧИВАЙСЯ!','УДАР О КРАСНУЮ - ТРЕЩИНА. ВТОРОЙ УДАР - КОНЕЦ. КАМНИ ЛЕЧАТ ТРЕЩИНУ','СОБРАЛ 40 КАМНЕЙ - ЗАРЯД ГОТОВ. НАЖМИ НА КРАСНУЮ, И ОНА РАЗОБЬЁТСЯ','ЛОВИ КАМЕНЬ С ВОПРОСОМ: ОН НА ВРЕМЯ ДАСТ СЛУЧАЙНУЮ СИЛУ'],
     formNotes: {'14':'ВОДОВОРОТ ТЯНЕТ ВСЁ К ТЕБЕ','18':'ТЫ ЗАМЕТНО БЫСТРЕЕ','22':'УДАР ЗАРЯЖАЕТСЯ ВДВОЕ БЫСТРЕЕ','25':'ТЫ ЗАМЕТНО БЫСТРЕЕ','29':'ПАУТИНА ТЯНЕТ ВСЁ К ТЕБЕ','33':'ТЫ ЗАМЕТНО БЫСТРЕЕ','36':'УДАР ЗАРЯЖАЕТСЯ ВДВОЕ БЫСТРЕЕ','40':'ТЫ ЗАМЕТНО БЫСТРЕЕ','43':'ВСЁ МЕЛКОЕ ЛЕТИТ К ТЕБЕ','45':'УДАР ЗАРЯЖАЕТСЯ ВДВОЕ БЫСТРЕЕ','47':'ДУМАЕШЬ, ЭТО ВСЁ?','50':'ТЫ ЗАМЕТНО БЫСТРЕЕ','53':'ВСЁ МЕЛКОЕ ЛЕТИТ К ТЕБЕ','55':'УДАР ЗАРЯЖАЕТСЯ ВДВОЕ БЫСТРЕЕ','58':'ТЫ ЗАМЕТНО БЫСТРЕЕ','59':'ТЫ ПРОШЁЛ ВСЕ ФОРМЫ. ДЕРЖИСЬ!'},
     tide: 'ПРИЛИВ! ВСЁ МЕЛКОЕ ЛЕТИТ К ТЕБЕ',
     double: 'ЗВЁЗДНЫЙ ЧАС! ПЫЛЬ И ОЧКИ ВДВОЙНЕ',
@@ -1373,25 +1275,15 @@ const TEXT = {
     boss_bull: 'БЫК! УЙДИ С ЕГО ДОРОГИ', boss_thrower: 'МЕТАТЕЛЬ! БЕРЕГИСЬ ПЛАНЕТ', boss_glutton: 'ОБЖОРА! НЕ ДАЙ СЕБЯ ЗАТЯНУТЬ', boss_ghost: 'ПРИЗРАК! УЙДИ ИЗ КРУГА', boss_king: 'КОРОЛЬ! ОН УМЕЕТ ВСЁ',
     bossHow: 'СОБИРАЙ КАМНИ И БЕЙ ЗАРЯДОМ', bossLife: 'ПОБЕДА! ПЛЮС ОДНА ЖИЗНЬ', bossDead: 'ПОБЕДА!', bossGone: 'УЛЕТЕЛ. ЕЩЁ ВСТРЕТИТЕСЬ!',
     smashIt: 'РАЗБЕЙ!',
-    // Подарки на одну партию: название и что он даёт. У пары своё название и своё описание
-    offer: 'ВЫБЕРИ ПУТЬ: НАЖМИ НА КАМЕНЬ', pairMark: 'ПАРА!', buddyDead: 'БЛИЗНЕЦ СПАС ТЕБЯ!', shell: 'ПАНЦИРЬ ВЫДЕРЖАЛ!', crustBack: 'ПАНЦИРЬ СНОВА ЦЕЛ',
-    nowOpen: 'ТЕПЕРЬ ОН ПОПАДАЕТСЯ В ПОЛЁТЕ', toStone: 'ДО НОВОГО КАМНЯ {0}', stoneReady: 'ХВАТАЕТ НА КАМЕНЬ',
-    path: 'МОЙ ПУТЬ', pathTitle: 'ПУТЬ ПО ГАЛАКТИКЕ', pathHint: 'НАЖМИ НА УЗЕЛ. ПУТЬ ВЫБИРАЮТ В ПОЛЁТЕ', superMark: 'СУПЕРФОРМА', pathLast: 'ВЗЯТО В ПРОШЛОЙ ПАРТИИ', pathNew: 'ЕЩЁ НИ РАЗУ НЕ ВЗЯТО',
-    arms: ['РЫВОК', 'ЗАЩИТА', 'РОСТ', 'ЭНЕРГИЯ'],
-    gifts: {
-      dash: ['РЫВОК', 'БРОСОК СКВОЗЬ ОПАСНОСТЬ'], ram: ['ТАРАН', 'РЫВОК РАЗБИВАЕТ КРАСНЫХ'], trail: ['ОГНЕННЫЙ СЛЕД', 'КРАСНЫЕ ТРЕСКАЮТСЯ О СЛЕД РЫВКА'], comet: ['ЖИВАЯ КОМЕТА', 'ТАРАНИШЬ ВСЕХ, ХВОСТ ГОРИТ ВСЕГДА'],
-      crust: ['ПАНЦИРЬ', 'ДЕРЖИТ УДАР И ОТРАСТАЕТ САМ'], ring: ['КОЛЬЦО', 'КАМНИ КРУЖАТ И РАЗБИВАЮТ КРАСНЫХ'], shield: ['ЩИТ', '3 СЕКУНДЫ КРАСНЫЕ НЕ СТРАШНЫ'], fort: ['КРЕПОСТЬ', 'КОЛЬЦО И ПАНЦИРЬ ВДВОЕ СИЛЬНЕЕ'],
-      pull: ['ПРИТЯЖЕНИЕ', 'КАМНИ ЛЕТЯТ К ТЕБЕ ИЗДАЛЕКА'], buddy: ['БЛИЗНЕЦ', 'СОБИРАЕТ КАМНИ И ГИБНЕТ ЗА ТЕБЯ'], greed: ['ЖАДНОСТЬ', 'КАМЕНЬ ЗА ДВА, НО КРАСНЫЕ БЫСТРЕЕ'], heart: ['ЧЁРНОЕ СЕРДЦЕ', 'КРАСНЫЕ РЯДОМ ТРЕСКАЮТСЯ САМИ'],
-      aura: ['АУРА', 'КНОПКА: 3 СЕКУНДЫ ЛОМАЕТ ВСЁ ВОКРУГ'], frost: ['ХОЛОД', 'РЯДОМ С ТОБОЙ КРАСНЫЕ ЕДВА ЛЕТЯТ'], surge: ['ПРИТОК', 'РАЗБИЛ КРАСНУЮ: ПЕРЕЗАРЯДКА КОРОЧЕ'], pulsar: ['ПУЛЬСАР', 'АУРА ШИРЕ, ДОЛЬШЕ И В КОНЦЕ ВЗРЫВ'],
-      shard: ['РИКОШЕТ', 'ОСКОЛКИ РАЗБИТЫХ ПЛАНЕТ БЬЮТ КРАСНЫХ'], tiny: ['КРОХА', 'ТЫ МЕНЬШЕ, ПОПАСТЬ В ТЕБЯ ТРУДНЕЕ'], hole: ['ЧЁРНАЯ ДЫРА', 'КНОПКА: ЗАТЯГИВАЕТ И ЛОМАЕТ ПЛАНЕТЫ'], slow: ['ЗАМЕДЛЕНИЕ', 'КНОПКА: ВСЁ ВОКРУГ ПОЧТИ ЗАМИРАЕТ'],
-    },
-    pairs: [['ДВОЙНОЙ РИКОШЕТ!', 'БЛИЗНЕЦ САМ БЬЁТ КРАСНЫХ'], ['ЗАЛП!', 'В РЫВКЕ КОЛЬЦО ЛЕТИТ ВПЕРЁД'], ['ОТВЕТНЫЙ УДАР!', 'ПАНЦИРЬ ЛОПНУЛ: АУРА ГОРИТ САМА']],
     chargedTouch: 'ЗАРЯД ГОТОВ! НАЖМИ НА КРАСНУЮ',
     chargedMouse: 'ЗАРЯД ГОТОВ! КЛИКНИ ПО КРАСНОЙ',
     noTarget: 'НЕТ КРАСНЫХ РЯДОМ',
     medalsTitle: 'АЧИВКИ',
     medalNew: 'АЧИВКА: {0}',
     medalMany: 'ПОЛУЧЕНО АЧИВОК: {0}',
+    // Находки: название и что она делает
+    findSpot: 'НАХОДКА! ПОЙМАЙ ЕЁ',
+    finds: { ring: ['КОЛЬЦО', 'КАМНИ КРУЖАТ И БЬЮТ КРАСНЫХ'], trail: ['ОГНЕННЫЙ СЛЕД', 'КРАСНЫЕ ЛОМАЮТСЯ О ТВОЙ СЛЕД'], aura: ['АУРА', 'ЛОМАЕТ КРАСНЫХ ВОКРУГ'], frost: ['ХОЛОД', 'РЯДОМ КРАСНЫЕ ЕДВА ЛЕТЯТ'], buddy: ['БЛИЗНЕЦ', 'СОБИРАЕТ КАМНИ И БЬЁТ КРАСНЫХ'], shard: ['РИКОШЕТ', 'ОСКОЛКИ БЬЮТ КРАСНЫХ'], magnet: ['МАГНИТ', 'КАМНИ ЛЕТЯТ К ТЕБЕ'], tiny: ['КРОХА', 'ТЫ МАЛЕНЬКИЙ, УВЕРНУТЬСЯ ЛЕГЧЕ'] },
     howTitle: 'КАК ИГРАТЬ',
     size: 'ТВОЙ РАЗМЕР · ЭТАП {0}',
     dust: '+{0} ПЫЛИ', upgrades: 'УЛУЧШЕНИЯ', poor: 'НЕ ХВАТАЕТ ПЫЛИ', saved: 'ЗАПАСНАЯ ЖИЗНЬ СПАСЛА!',
@@ -1433,14 +1325,14 @@ const TEXT = {
     hintTouch: 'DRAG TO FLY', hintMouse: 'FLY AFTER THE MOUSE', hintEat: 'COLLECT SMALLER ROCKS',
     hintRed: 'DODGE THE RED ONES!', hintNew: 'GREEN RING? SMASH IT!',
     shower: 'METEOR SHOWER! CATCH THEM!', comet: 'A COMET! CATCH IT', comets: 'TWO COMETS! CATCH BOTH', gold: 'GOLDEN ASTEROID! CHASE IT!', bolide: 'FIREBALL! LEAVE THE LINE',
-    mending: 'CRACK IS CLOSING: CAREFUL', cracked: 'CRACKED! GET {0} MORE OR DIE', healed: 'CRACK HEALED',
+    cracked: 'CRACKED! GET {0} MORE OR DIE', healed: 'CRACK HEALED',
     dead: 'YOU SHATTERED', stones: 'ROCKS {0} · TIME {1}', record: 'NEW RECORD!',
     share: 'SHARE', copied: 'RESULT COPIED', copyFail: 'COULD NOT COPY', toMenu: 'TO MENU',
     names: ['ASTEROID', 'BIG ASTEROID', 'MOON', 'MARS', 'EARTH', 'NEPTUNE', 'JUPITER', 'SUN', 'RED GIANT', 'NEUTRON STAR', 'BLACK HOLE', 'GALAXY'],
     traits: ['BUT THIS IS ONLY THE START!', 'YOUR PULL IS STRONGER', 'YOU ARE FASTER', 'SMALL THINGS FLY TO YOU', 'AND STILL NOT THE END!'],
     forms: ['CIGAR','SOMBRERO','WHIRLPOOL','BLACK EYE','SUNFLOWER','ANDROMEDA','PINWHEEL','ANTENNAE','CARTWHEEL','TADPOLE','MESSIER 87','ALCYONEUS','TWIN GALAXY','QUASAR','GALAXY CLUSTER','SUPERCLUSTER','GREAT WALL','COSMIC WEB','DARK MATTER','DARK ENERGY','UNIVERSE','WORMHOLE','MIRROR WORLD','MULTIVERSE','BIG BANG','DAWN OF TIME','TIME LOOP','SUPERSTRING','FIFTH DIMENSION','TENTH DIMENSION','HEART OF THE VOID','WORLD EATER','WORLD MAKER','THE ABSOLUTE','ETERNITY','INFINITY','INFINITY PLUS ONE','END OF THE ROAD','NOPE, KEEP GOING','BIGGEST EVER','EVEN BIGGER','WAY TOO BIG','DOES NOT FIT THE SCREEN','PHYSICISTS IN SHOCK','SPACE BEGS FOR MERCY','YOU WERE HERE','DEV DID NOT EXPECT THIS','THE REAL END'],
-    medals: {'rocks1':['FIRST CRUMBS','COLLECT 200 ROCKS'],'rocks2':['COLLECTOR','COLLECT 3000 ROCKS'],'rocks3':['VACUUM CLEANER','COLLECT 20000 ROCKS'],'smash1':['SMASHER','SMASH A PLANET'],'smash2':['PLANET MENACE','SMASH 100 PLANETS'],'smash3':['DOOMSDAY','SMASH 1000 PLANETS'],'strike1':['LIGHTNING','SMASH A PLANET WITH A STRIKE'],'strike2':['THUNDERER','50 STRIKES'],'combo':['COMBO','3 PLANETS IN 4 SECONDS'],'parade':['PARADE CANCELLED','SMASH A WHOLE PLANET PARADE'],'comet1':['COMET CATCHER','CATCH A COMET'],'comet2':['ASTRONOMER','CATCH 30 COMETS'],'gold':['GOLD RUSH','CATCH THE GOLDEN ASTEROID'],'nova':['TOO COOL TO BURN','ESCAPE 5 SUPERNOVAS'],'heal':['GOOD AS NEW','HEAL 10 CRACKS'],'sun':['LET THERE BE LIGHT','GROW INTO THE SUN'],'galaxy':['STAR HOME','GROW INTO A GALAXY'],'universe':['EVERYTHING','GROW INTO THE UNIVERSE'],'endless':['AND BEYOND!','GROW INTO INFINITY'],'clean':['NOT A SCRATCH','BECOME THE SUN WITHOUT A HIT'],'long':['LONG LIFE','10 MINUTES IN ONE RUN'],'boss1':['BOSS HUNTER','BEAT A BOSS'],'boss2':['BOSS MENACE','BEAT 10 BOSSES'],'king':['REVOLUTION','BEAT THE KING'],'runs':['ONE MORE GO','PLAY 25 RUNS'],'tree1':['FIRST STEP','UNLOCK A STONE'],'tree2':['GARDENER','UNLOCK 5 STONES'],'tree3':['GALAXY KEEPER','UNLOCK ALL THE STONES']},
-    how: ['DRAG OR MOVE THE MOUSE AND COLLECT ROCKS. FILL THE BAR TO GROW','PLANETS IN A GREEN RING ARE SMALLER THAN YOU. RAM THEM AND GRAB THE PIECES!','RED ONES ARE DANGEROUS. DODGE THEM!','HIT A RED ONE AND YOU CRACK. HIT AGAIN AND IT IS OVER. ROCKS HEAL CRACKS','40 ROCKS CHARGE A STRIKE. TAP A RED ONE AND IT SHATTERS'],
+    medals: {'rocks1':['FIRST CRUMBS','COLLECT 200 ROCKS'],'rocks2':['COLLECTOR','COLLECT 3000 ROCKS'],'rocks3':['VACUUM CLEANER','COLLECT 20000 ROCKS'],'smash1':['SMASHER','SMASH A PLANET'],'smash2':['PLANET MENACE','SMASH 100 PLANETS'],'smash3':['DOOMSDAY','SMASH 1000 PLANETS'],'strike1':['LIGHTNING','SMASH A PLANET WITH A STRIKE'],'strike2':['THUNDERER','50 STRIKES'],'combo':['COMBO','3 PLANETS IN 4 SECONDS'],'parade':['PARADE CANCELLED','SMASH A WHOLE PLANET PARADE'],'comet1':['COMET CATCHER','CATCH A COMET'],'comet2':['ASTRONOMER','CATCH 30 COMETS'],'gold':['GOLD RUSH','CATCH THE GOLDEN ASTEROID'],'nova':['TOO COOL TO BURN','ESCAPE 5 SUPERNOVAS'],'heal':['GOOD AS NEW','HEAL 10 CRACKS'],'sun':['LET THERE BE LIGHT','GROW INTO THE SUN'],'galaxy':['STAR HOME','GROW INTO A GALAXY'],'universe':['EVERYTHING','GROW INTO THE UNIVERSE'],'endless':['AND BEYOND!','GROW INTO INFINITY'],'clean':['NOT A SCRATCH','BECOME THE SUN WITHOUT A HIT'],'long':['LONG LIFE','10 MINUTES IN ONE RUN'],'boss1':['BOSS HUNTER','BEAT A BOSS'],'boss2':['BOSS MENACE','BEAT 10 BOSSES'],'king':['REVOLUTION','BEAT THE KING'],'runs':['ONE MORE GO','PLAY 25 RUNS'],'tree1':['FIRST STEP','UNLOCK AN UPGRADE'],'tree2':['GARDENER','UNLOCK 32 UPGRADES'],'tree3':['GALAXY KEEPER','UNLOCK THE WHOLE TREE']},
+    how: ['DRAG OR MOVE THE MOUSE AND COLLECT ROCKS. FILL THE BAR TO GROW','PLANETS IN A GREEN RING ARE SMALLER THAN YOU. RAM THEM AND GRAB THE PIECES!','RED ONES ARE DANGEROUS. DODGE THEM!','HIT A RED ONE AND YOU CRACK. HIT AGAIN AND IT IS OVER. ROCKS HEAL CRACKS','40 ROCKS CHARGE A STRIKE. TAP A RED ONE AND IT SHATTERS','CATCH THE ROCK WITH A QUESTION MARK: IT GIVES A RANDOM POWER FOR A WHILE'],
     formNotes: {'14':'THE WHIRLPOOL PULLS THINGS TO YOU','18':'YOU ARE MUCH FASTER','22':'STRIKES CHARGE TWICE AS FAST','25':'YOU ARE MUCH FASTER','29':'THE WEB PULLS THINGS TO YOU','33':'YOU ARE MUCH FASTER','36':'STRIKES CHARGE TWICE AS FAST','40':'YOU ARE MUCH FASTER','43':'SMALL THINGS FLY TO YOU','45':'STRIKES CHARGE TWICE AS FAST','47':'THINK THAT IS ALL?','50':'YOU ARE MUCH FASTER','53':'SMALL THINGS FLY TO YOU','55':'STRIKES CHARGE TWICE AS FAST','58':'YOU ARE MUCH FASTER','59':'YOU HAVE SEEN EVERY FORM. HOLD ON!'},
     tide: 'HIGH TIDE! ROCKS FLY TO YOU',
     double: 'STAR HOUR! DOUBLE DUST AND SCORE',
@@ -1451,24 +1343,14 @@ const TEXT = {
     boss_bull: 'THE BULL! GET OUT OF ITS WAY', boss_thrower: 'THE THROWER! DODGE ITS PLANETS', boss_glutton: 'THE GLUTTON! RESIST ITS PULL', boss_ghost: 'THE GHOST! LEAVE THE CIRCLE', boss_king: 'THE KING! IT KNOWS EVERY TRICK',
     bossHow: 'GRAB ROCKS AND STRIKE IT', bossLife: 'VICTORY! PLUS ONE LIFE', bossDead: 'VICTORY!', bossGone: 'IT GOT AWAY. SEE YOU SOON!',
     smashIt: 'SMASH!',
-    offer: 'PICK A PATH: TAP A ROCK', pairMark: 'PAIR!', buddyDead: 'YOUR TWIN SAVED YOU!', shell: 'THE SHELL HELD!', crustBack: 'THE SHELL IS BACK',
-    nowOpen: 'YOU CAN MEET IT IN FLIGHT NOW', toStone: '{0} TO A NEW STONE', stoneReady: 'ENOUGH FOR A STONE',
-    path: 'MY PATH', pathTitle: 'GALAXY PATH', pathHint: 'TAP A NODE. YOU PICK THEM IN FLIGHT', superMark: 'SUPER FORM', pathLast: 'TAKEN IN YOUR LAST RUN', pathNew: 'NEVER TAKEN YET',
-    arms: ['DASH', 'DEFENCE', 'GROWTH', 'ENERGY'],
-    gifts: {
-      dash: ['DASH', 'A LEAP THROUGH DANGER'], ram: ['RAM', 'YOUR DASH SMASHES RED ONES'], trail: ['FIRE TRAIL', 'REDS CRACK ON YOUR DASH TRAIL'], comet: ['LIVING COMET', 'RAM THEM ALL, THE TAIL ALWAYS BURNS'],
-      crust: ['SHELL', 'TAKES A HIT AND GROWS BACK'], ring: ['RING', 'ROCKS CIRCLE YOU AND BREAK REDS'], shield: ['SHIELD', '3 SECONDS SAFE FROM RED ONES'], fort: ['FORTRESS', 'RING AND SHELL ARE TWICE AS GOOD'],
-      pull: ['PULL', 'ROCKS FLY TO YOU FROM AFAR'], buddy: ['TWIN', 'COLLECTS ROCKS, DIES FOR YOU'], greed: ['GREED', 'ROCKS COUNT DOUBLE, REDS ARE FASTER'], heart: ['BLACK HEART', 'NEARBY REDS CRACK BY THEMSELVES'],
-      aura: ['AURA', 'BUTTON: BREAKS ALL AROUND FOR 3 SEC'], frost: ['FROST', 'REDS NEAR YOU BARELY MOVE'], surge: ['SURGE', 'BREAK A RED: BUTTONS RECHARGE FASTER'], pulsar: ['PULSAR', 'WIDER, LONGER AURA, ENDS WITH A BLAST'],
-      shard: ['RICOCHET', 'PIECES OF BROKEN PLANETS HIT REDS'], tiny: ['TINY', 'YOU ARE SMALLER AND HARDER TO HIT'], hole: ['BLACK HOLE', 'BUTTON: PULLS PLANETS IN, BREAKS THEM'], slow: ['SLOW MOTION', 'BUTTON: EVERYTHING NEARLY STOPS'],
-    },
-    pairs: [['DOUBLE RICOCHET!', 'YOUR TWIN HITS RED ONES'], ['VOLLEY!', 'YOUR DASH THROWS THE RING AHEAD'], ['PAYBACK!', 'SHELL BREAKS: AURA LIGHTS ITSELF']],
     chargedTouch: 'CHARGED! TAP A RED PLANET',
     chargedMouse: 'CHARGED! CLICK A RED PLANET',
     noTarget: 'NO RED ONES NEARBY',
     medalsTitle: 'AWARDS',
     medalNew: 'AWARD: {0}',
     medalMany: 'AWARDS EARNED: {0}',
+    findSpot: 'A FIND! CATCH IT',
+    finds: { ring: ['RING', 'ROCKS CIRCLE YOU AND HIT REDS'], trail: ['FIRE TRAIL', 'REDS BREAK ON YOUR TRAIL'], aura: ['AURA', 'BREAKS REDS AROUND YOU'], frost: ['FROST', 'REDS NEAR YOU BARELY MOVE'], buddy: ['TWIN', 'COLLECTS ROCKS AND HITS REDS'], shard: ['RICOCHET', 'SHARDS HIT RED ONES'], magnet: ['MAGNET', 'ROCKS FLY TO YOU'], tiny: ['TINY', 'YOU ARE SMALL AND EASY TO MISS'] },
     howTitle: 'HOW TO PLAY',
     size: 'YOUR SIZE · STAGE {0}',
     dust: '+{0} DUST', upgrades: 'UPGRADES', poor: 'NOT ENOUGH DUST', saved: 'YOUR SPARE LIFE SAVED YOU!',
@@ -1979,6 +1861,13 @@ const ICONS = {
   rich: ['b...a...b', '.b..a..b.', '..a...a..', '...aaa...', 'aa.aba.aa', '...aaa...', '..a...a..', '.b..a..b.', 'b...a...b'],
   chain: ['aa.......', 'aaa......', '.aaab....', '...bb....', '..bbbb...', '....bb...', '....baaa.', '.....aaaa', '......aa.'],
   twin: ['...aa..bb', '..aa..bb.', '.aa..bb..', 'aaaa.bbbb', '..aa...bb', '.aa...bb.', 'aa...bb..', 'a....b...', '.........'],
+  ring: ['...bb....', '..a...bb.', '...aaa.bb', 'b.aaaaa..', 'b.aaaaa..', '..aaaaa.b', 'bb.aaa..b', '.bb...a..', '....bb...'],
+  aura: ['..b.b.b..', '.b.....b.', 'b..aaa..b', '..aaaaa..', 'b.aaaaa.b', '..aaaaa..', 'b..aaa..b', '.b.....b.', '..b.b.b..'],
+  frost: ['...a.a...', '.a..b..a.', '..a.b.a..', 'a..aba..a', '.bbbbbbb.', 'a..aba..a', '..a.b.a..', '.a..b..a.', '...a.a...'],
+  buddy: ['..aaa....', '.aaaaa...', 'aaaaaaa..', 'aaaaaaa..', 'aaaaaaa..', '.aaaaa.bb', '..aaa.bbb', '......bbb', '.......b.'],
+  shard: ['a...b...a', '.a..b..a.', '..a...a..', '....a....', 'bb.aaa.bb', '....a....', '..a...a..', '.a..b..a.', 'a...b...a'],
+  magnet: ['bb.....bb', 'bb.....bb', 'aa.....aa', 'aa.....aa', 'aa.....aa', 'aaa...aaa', '.aaaaaaa.', '..aaaaa..', '.........'],
+  tiny: ['aa.....aa', 'a.......a', '.........', '....b....', '...bbb...', '....b....', '.........', 'a.......a', 'aa.....aa'],
   mend: ['.....aa..', '....aa...', '...aa....', '..aaaaa..', '....aa.b.', '...aa.bbb', '..aa...b.', '.aa......', '.a.......'],
   combo: ['.......bb', '......bbb', '.......bb', '....aa...', '....aa...', '.aa......', '.aa......', 'a........', '.........'],
   tow: ['a..a.....', 'aa.aa....', '.aa.aa.bb', '..aa.aabb', '...aa.aa.', '..aa.aabb', '.aa.aa.bb', 'aa.aa....', 'a..a.....'],
@@ -1990,20 +1879,6 @@ const ICONS = {
   march: ['aa.......', 'aa.......', '...aa....', '...aa....', '.....bb..', '.....bb..', '.......bb', '.......bb', '.........'],
   burst: ['a...a...a', '.a..a..a.', '....b....', '...bbb...', 'aabbbbbaa', '...bbb...', '....b....', '.a..a..a.', 'a...a...a'],
   hour: ['..aaaaa..', '.a.....a.', 'a...b...a', 'a...b...a', 'a...bbb.a', 'a.......a', 'a.......a', '.a.....a.', '..aaaaa..'],
-  // Подарки на партию
-  buddy: ['..aaa....', '.aaaaa...', 'aaaaaaa..', 'aaaaaaa..', 'aaaaaaa..', '.aaaaa.bb', '..aaa.bbb', '......bbb', '.......b.'],
-  shard: ['a...b...a', '.a..b..a.', '..a...a..', '....a....', 'bb.aaa.bb', '....a....', '..a...a..', '.a..b..a.', 'a...b...a'],
-  greed: ['.........', '.aaa.....', 'aabaa....', 'abaaabbb.', 'aaaabbabb', '.aaabaaab', '....baaab', '....bbabb', '.....bbb.'],
-  ring: ['...bb....', '..a...bb.', '...aaa.bb', 'b.aaaaa..', 'b.aaaaa..', '..aaaaa.b', 'bb.aaa..b', '.bb...a..', '....bb...'],
-  comet: ['......aaa', 'b....aaaa', '.bb.aabba', '..bbaabba', 'b..bbaaaa', '.bbbb.aa.', '...bbbb..', '.b...bb..', '...b.....'],
-  fort: ['a.a.a.a.a', 'aaaaaaaaa', '.aaaaaaa.', '.abbabba.', '.abbabba.', '.aaaaaaa.', '.aaabaaa.', '.aabbbaa.', 'aaabbbaaa'],
-  heart: ['.aa...aa.', 'aaaa.aaaa', 'aabbbbbaa', 'aabaaabaa', '.abababa.', '..abaaba.', '..aabba..', '...aaa...', '....a....'],
-  crust: ['..aa.aa..', '.a.....a.', 'a..bbb..a', 'a.bbbbb.a', '..bbbbb..', 'a.bbbbb.a', 'a..bbb..a', '.a.....a.', '..aa.aa..'],
-  aura: ['..b.b.b..', '.b.....b.', 'b..aaa..b', '..aaaaa..', 'b.aaaaa.b', '..aaaaa..', 'b..aaa..b', '.b.....b.', '..b.b.b..'],
-  frost: ['...a.a...', '.a..b..a.', '..a.b.a..', 'a..aba..a', '.bbbbbbb.', 'a..aba..a', '..a.b.a..', '.a..b..a.', '...a.a...'],
-  surge: ['..aaaaa..', '.aaaaaaa.', '.a..bb.a.', '.a.bb..a.', '.abbbb.a.', '.a..bb.a.', '.a.bb..a.', '.a.b...a.', '.aaaaaaa.'],
-  pulsar: ['b...b...b', '.b..b..b.', '..aaaaa..', '..aabaa..', 'bbabbbabb', '..aabaa..', '..aaaaa..', '.b..b..b.', 'b...b...b'],
-  tiny: ['aa.....aa', 'a.......a', '.........', '....b....', '...bbb...', '....b....', '.........', 'a.......a', 'aa.....aa'],
   strike: ['.....aaa.', '....aaa..', '...aaa...', '..aaaaab.', '....aab..', '...aab...', '..aab....', '.aab.....', '.b.......'],
   medal: ['aa.....aa', '.aa...aa.', '..aa.aa..', '...bbb...', '..bbabb..', '..baaab..', '..bbabb..', '...bbb...', '.........'],
   gold: ['...aaa...', '.aabbaaa.', '.abbaaaa.', 'aabaaa.aa', 'aaaaaaaaa', 'aa.aaaaaa', '.aaaa.aa.', '.aaaaaaa.', '...aaa...'],
@@ -2151,8 +2026,6 @@ const sfx = {
   pulse: () => [9, 7, 5, 4, 2].forEach((n, i) => tone(note(n), 0.16, { delay: i * 0.05, vol: 0.07 })),
   shield: () => { tone(note(5), 0.4, { to: note(10), vol: 0.08 }); tone(note(7), 0.4, { to: note(12), delay: 0.05, vol: 0.05 }); },
   hole: () => { tone(note(2), 1.1, { to: note(-6), vol: 0.09 }); tone(note(4), 1.1, { to: note(-4), delay: 0.07, vol: 0.05 }); },
-  aura: () => { crunch(0.5, 0.07, 900, 2600); tone(note(-3), 0.7, { to: note(4), type: 'sawtooth', vol: 0.05 }); [4, 7, 9].forEach((n, i) => tone(note(n), 0.5, { delay: i * 0.06, vol: 0.05 })); },
-  auraEnd: () => tone(note(7), 0.35, { to: note(0), vol: 0.05 }),
   bait: () => [7, 10, 7, 10].forEach((n, i) => tone(note(n), 0.1, { delay: i * 0.09, vol: 0.06 })),
   slow: () => { tone(note(10), 0.9, { to: note(0), vol: 0.07 }); tone(note(7), 0.9, { to: note(-3), delay: 0.08, vol: 0.05 }); },
   goldSpot: () => [10, 12, 14, 12, 14].forEach((n, i) => tone(note(n), 0.12, { delay: i * 0.08, vol: 0.06 })),
@@ -2177,15 +2050,16 @@ const sfx = {
   charged: () => [5, 9, 12].forEach((n, i) => tone(note(n), 0.14, { delay: i * 0.06, vol: 0.06, type: 'square' })),
   medal: () => [7, 9, 10, 14].forEach((n, i) => tone(note(n), 0.22, { delay: i * 0.08, vol: 0.07 })),
   tide: () => [2, 4, 5, 7, 9, 10].forEach((n, i) => tone(note(n), 0.2, { delay: i * 0.08, vol: 0.05 })),
+  // Находки
+  findSpot: () => [9, 12, 9, 14].forEach((n, i) => tone(note(n), 0.16, { delay: i * 0.09, vol: 0.05 })),
+  find: () => [5, 7, 9, 12, 14, 17].forEach((n, i) => tone(note(n), 0.26, { delay: i * 0.055, vol: 0.085 })),
+  findEnd: () => tone(note(7), 0.3, { to: note(1), vol: 0.045 }),
+  chip: () => crunch(0.07, 0.06, 3400, 1200),
   comet: () => [4, 7, 9, 12, 14].forEach((n, i) => tone(note(n), 0.22, { delay: i * 0.05, vol: 0.09 })),
   shower: () => [14, 12, 10, 9, 7, 5].forEach((n, i) => tone(note(n), 0.14, { delay: i * 0.07, vol: 0.05 })),
   spot: () => [7, 9, 7, 9].forEach((n, i) => tone(note(n), 0.16, { delay: i * 0.12, vol: 0.05 })),
   alarm: () => [0, 1, 2].forEach((i) => tone(440, 0.22, { to: 330, type: 'square', delay: i * 0.45, vol: 0.05 })),
   bolide: () => tone(900, 1.1, { to: 60, type: 'sawtooth', vol: 0.09 }),
-  offer: () => [2, 5, 7, 9].forEach((n, i) => tone(note(n + 2), 0.5, { delay: i * 0.1, vol: 0.06 })),
-  gift: (pair) => (pair ? [5, 7, 9, 10, 12, 14, 15, 17] : [5, 9, 12]).forEach((n, i) => tone(note(n), 0.28, { delay: i * 0.06, vol: 0.09 })),
-  shell: () => { crunch(0.16, 0.15, 2400, 400); tone(300, 0.2, { to: 90, type: 'square', vol: 0.06 }); },
-  chip: () => crunch(0.07, 0.08, 3400, 1200),
   heal: () => { tone(note(6), 0.12); tone(note(9), 0.2, { delay: 0.08 }); },
   grow: () => { tone(70, 0.7, { to: 420, type: 'sawtooth', vol: 0.05 }); [0, 2, 4, 5, 7].forEach((n, i) => tone(note(n + 5), 0.24, { delay: 0.12 + i * 0.07, vol: 0.09 })); },
   dead: () => { tone(140, 0.9, { to: 24, type: 'sawtooth', vol: 0.15 }); [6, 4, 2, 0].forEach((n, i) => tone(note(n), 0.3, { delay: 0.25 + i * 0.15, vol: 0.08 })); },
@@ -2281,9 +2155,9 @@ function makeMusic(ac, out = ac.destination, name = 'pixel', base = '') {
 return { TRACKS, FIGHT, CREDIT, fileOf, lengthOf, nextBar, moodOf, makeMusic };
 })();
 const $main = (() => {
-const { STAGES, SUN, SKILLS, exposed, BOSS_AIM, BOSS_MARK, BOSS_PULL, needOf, radiusOf, bolideTier, COMET_DUST, GOLD_DUST, LANE_TIME, NOVA_TIME, NOVA_REACH, HOLE_TIME, HOLE_REACH, BAIT_TIME, comboOf, tideTime, DOUBLE_TIME, strikeNeed, strikesMax, canStrike, strikeable, STEP, canUse, readyPart, chargesOf, chargesReady, SHIELD_TIME, SLOW_TIME, MOON_ORBIT, MOON_SIZE, moonsOf, healNeed, createGame, step, isDanger, bulk, zoomOf, GIFT_READ, GIFT_SIZE, GIFT_PAIRS, PRICES, unlocked, canOpen, ARMS, LOOSE, armOf, isSuper, has, paired, BUDDY_SIZE, crustTime, ringSpots, RING_STONE, auraTime, auraReach, FROST_REACH } = $engine;
+const { FIND_TIME, has, ringSpots, RING_STONE, BUDDY_SIZE, AURA_REACH, FROST_REACH, STAGES, SUN, SKILLS, exposed, BOSS_AIM, BOSS_MARK, BOSS_PULL, needOf, radiusOf, bolideTier, COMET_DUST, GOLD_DUST, LANE_TIME, NOVA_TIME, NOVA_REACH, HOLE_TIME, HOLE_REACH, BAIT_TIME, comboOf, tideTime, DOUBLE_TIME, strikeNeed, strikesMax, canStrike, strikeable, STEP, canUse, readyPart, chargesOf, chargesReady, SHIELD_TIME, SLOW_TIME, MOON_ORBIT, MOON_SIZE, moonsOf, healNeed, createGame, step, isDanger, bulk, zoomOf } = $engine;
 const { RULES, VIEW, encode, decode, newTape, tapeStep, pack } = $replay;
-const { packSave, mergeSave, carry, ownStart } = $save;
+const { packSave, mergeSave, carry } = $save;
 const { MEDALS, award, watcher } = $medals;
 const { API, ask, newToken } = $net;
 const { TEXT, VERSION } = $i18n;
@@ -2321,24 +2195,21 @@ const foodLook = (stage, variant) => (stage < SUN ? null : stage < 10 ? [1, 3, 4
 // ---------- сохранения ----------
 
 // Проба на своём компьютере: по адресу с #test много пыли и отдельное сохранение
-const TEST = location.hash.startsWith('#test') && location.hostname === 'localhost', SAVE = TEST ? 'kom-new-test.' : 'kom-new.', JUMP = TEST ? Number(location.hash.match(/^#test-(\d+)$/)?.[1] ?? 0) : 0;
+const TEST = location.hash.startsWith('#test') && location.hostname === 'localhost', SAVE = TEST ? 'kom-find-test.' : 'kom-find.', JUMP = TEST ? Number(location.hash.match(/^#test-(\d+)$/)?.[1] ?? 0) : 0;
 const store = {
   get(key, fallback) { try { return JSON.parse(localStorage.getItem(SAVE + key)) ?? fallback; } catch { return fallback; } },
   set(key, value) { try { localStorage.setItem(SAVE + key, JSON.stringify(value)); } catch { /* приватный режим */ } },
 };
-// Новая версия лежит в папке new/, а музыка общая
+// Пробная версия лежит в папке new/, а музыка общая
 const HOME = location.pathname.includes('/new/') ? '../' : '';
 // При первом входе берём из прежней версии только язык, звук и имя. Само старое сохранение не меняется
 let before = null;
 if (!TEST && !store.get('meta')) try { before = JSON.parse(localStorage.getItem('kom.meta')); } catch { /* там пусто или мусор */ }
 const meta = Object.assign({
   lang: (navigator.language || 'en').toLowerCase().startsWith('ru') ? 'ru' : 'en', mute: false, best: 0, far: 0, dust: TEST ? 180000 : 0, up: {}, skill: '', skill2: '', seenSkills: {}, seenRed: false, seenNew: false,
-  open: [], own: !store.get('meta'), token: '', name: '', sent: null, stat: {}, medals: [],
+  token: '', name: '', sent: null, stat: {}, medals: [],
 }, carry(before), store.get('meta', {}));
-// Сила добывается в самой партии, а за пыль открывают камни. Старое древо здесь не действует
-const PATH = true;
-if (!TEST) Object.assign(meta, ownStart(meta));
-if (JUMP && !PATH) { for (const n of NODES) meta.up[n.up] = maxOf(n.up); meta.skill ||= 'dash'; meta.skill2 ||= 'slow'; }
+if (JUMP) { for (const n of NODES) meta.up[n.up] = maxOf(n.up); meta.skill ||= 'dash'; meta.skill2 ||= 'slow'; }
 const saveMeta = () => store.set('meta', meta);
 if (meta.seenDash) meta.seenSkills.dash = true; // так подсказка про рывок хранилась до версии 0.9
 setMuted(meta.mute);
@@ -2399,8 +2270,7 @@ async function start() {
   // Мир для таблицы рекордов выдаёт сервер. Без связи играем в свой, просто без места в таблице
   const seed = ticket ?? Date.now().toString(36) + Math.random().toString(36).slice(2, 8), view = viewNow();
   const up = upForRun();
-  const open = JUMP ? Object.keys(PRICES) : meta.open;
-  game = createGame({ seed, view, up, open }); tape = newTape(seed, view, up, open);
+  game = createGame({ seed, view, up }); tape = newTape(seed, view, up);
   const offline = !ticket;
   sent = offline; sending = API && offline ? 'fail' : ''; result = null; ticket = null; takeTicket();
   clearFx();
@@ -2426,7 +2296,7 @@ function toMenu() { keepRecord(); sendRun(); screen = 'menu'; paused = false; cl
 let medalQueue = [], medalAt = 0;
 function checkMedals() {
   const st = meta.stat;
-  st.far = Math.max(st.far ?? 0, meta.far); st.nodes = PATH ? meta.open.length : NODES.filter((n) => isOpen(meta.up, n)).length;
+  st.far = Math.max(st.far ?? 0, meta.far); st.nodes = NODES.filter((n) => isOpen(meta.up, n)).length;
   const fresh = award(st, meta.medals);
   if (!fresh.length) return;
   for (const m of fresh) meta.dust += m.dust;
@@ -2451,7 +2321,7 @@ function drawMedal() {
 // ---------- удар ----------
 
 // Красная планета под пальцем или мышью. Запас нужен, чтобы попадать по быстрым
-let aimed = null, tapAt = null, grabbed = null;
+let aimed = null, tapAt = null;
 const strikeSpot = () => skillSpot(game.skills.length);
 function foeAt(p, slack) {
   const list = strikeable(game).map((e) => { const [x, y] = toScreen(e.x, e.y); return [Math.hypot(x - p.x, y - p.y) - e.r * zoom, e]; }).sort((a, b) => a[0] - b[0])[0];
@@ -2527,32 +2397,6 @@ function react(events) {
       sfx.eat(e.k); popScale = 1;
       // Камень втягивается под поверхность и исчезает
       ghosts.push({ mode: 'in', stage: game.stage, dx: e.x - game.x, dy: e.y - game.y, r: e.thing.r, s: e.thing, life: 1 });
-    } else if (e.type === 'offer') {
-      sfx.offer(); banner = null; rings.push({ r: 10, to: 130, life: 1.4, color: '#ffffff' });
-    } else if (e.type === 'gift') {
-      const ink = GIFT_INK[e.key], [name, what] = e.pair ? T.pairs[pairNo(e.key)] : T.gifts[e.key];
-      const top = isSuper(e.key), fine = e.pair || top;
-      sfx.gift(fine); if (top) sfx.sun(); popScale = 1; flash = top ? 0.7 : 0.35; if (!reduced) shake = Math.max(shake, top ? 12 : fine ? 8 : 4);
-      meta.route = [...game.gifts]; meta.seenGifts = [...new Set([...(meta.seenGifts ?? []), e.key])]; saveMeta();
-      burst(x, y, [ink, '#ffffff', ...(e.pair ? [C.gold] : [])], top ? 150 : fine ? 90 : 45, top ? 220 : 150, 1);
-      for (const to of fine ? [50, 90, 130] : [60]) rings.push({ r: 6, to, life: 1.3, color: fine ? C.gold : ink });
-      for (const q of e.rest) { const [qx, qy] = toScreen(q.x, q.y); burst(qx, qy, [GIFT_INK[q.key], C.dim], 16, 60, 0.6); }
-      // У способности важнее всего, чем её включать
-      const skill = game.skills.indexOf(e.key), how = skill >= 0 ? { text: hintOf(e.key, skill), color: C.cyan } : null;
-      banner = { text: top ? name + '!' : name, color: fine ? C.gold : ink, until: now + 2400, big: true, next: how && !e.pair ? how : { text: what, color: C.text, next: how } };
-    } else if (e.type === 'buddyDead') {
-      sfx.dead(); banner = { text: T.buddyDead, color: C.green, until: now + 2800, big: true };
-      burst(x, y, [C.green, '#ffffff', tintOf(game.stage)], 60, 140, 1); rings.push({ r: 6, to: 60, life: 1.2, color: C.green, x: e.x, y: e.y });
-    } else if (e.type === 'shell') {
-      sfx.shell(); if (!reduced) shake = Math.max(shake, 6); freeze = 60;
-      banner = { text: T.shell, color: GIFT_INK.crust, until: now + 1800 };
-      burst(x, y, [GIFT_INK.crust, '#8a6a4a', '#ffffff'], 40, 130, 0.8); rings.push({ r: 14, to: 50, life: 1, color: GIFT_INK.crust });
-    } else if (e.type === 'crust') {
-      sfx.heal(); rings.push({ r: 44, to: 16, life: 1, color: GIFT_INK.crust }); banner ??= { text: T.crustBack, color: GIFT_INK.crust, until: now + 1500 };
-    } else if (e.type === 'chip') {
-      sfx.chip(); burst(x, y, [GIFT_INK.ring, '#ffffff'], 7, 70, 0.35);
-    } else if (e.type === 'ringUp') {
-      rings.push({ r: 34, to: 22, life: 0.7, color: GIFT_INK.ring });
     } else if (e.type === 'dash') {
       sfx.dash(); burst(x, y, [C.cyan, '#ffffff'], 18, 70, 0.45);
     } else if (e.type === 'pulse') {
@@ -2560,11 +2404,6 @@ function react(events) {
       sfx.pulse(); for (let i = 0; i < 3; i++) rings.push({ r: 120 - i * 22, to: 12, life: 1.1 + i * 0.25, color: VIOLET });
     } else if (e.type === 'shield') {
       sfx.shield(); rings.push({ r: 8, to: 44, life: 0.9, color: C.cyan });
-    } else if (e.type === 'aura') {
-      sfx.aura(); if (!reduced) shake = Math.max(shake, 4);
-      const far = (bulk(game) * zoom + auraReach(game)) * big; for (let i = 0; i < 2; i++) rings.push({ r: 10, to: far + i * 14, life: 0.8 + i * 0.2, color: i ? '#ffffff' : GIFT_INK.aura });
-    } else if (e.type === 'auraEnd') {
-      if (e.boom) { sfx.nova(); flash = 0.4; if (!reduced) shake = Math.max(shake, 10); burst(x, y, [GIFT_INK.aura, C.gold, '#ffffff'], 90, 230, 0.9); for (const to of [80, 120, 160]) rings.push({ r: 12, to: to * big, life: 1.1, color: to === 120 ? '#ffffff' : GIFT_INK.aura }); } else sfx.auraEnd();
     } else if (e.type === 'slow') {
       sfx.slow(); for (let i = 0; i < 3; i++) rings.push({ r: 14, to: 90 + i * 40, life: 1.2 + i * 0.15, color: VIOLET });
     } else if (e.type === 'hole') {
@@ -2584,6 +2423,21 @@ function react(events) {
       burst(x, y, [C.gold, '#fff6b8', '#ff9a3c'], 70, 140, 1.1);
       rings.push({ r: 6, to: 60, life: 1.3, color: C.gold });
       floats.push({ text: t('dust', GOLD_DUST), x, y: y - 12, life: 2.2, color: C.gold, scale: 2 });
+    } else if (e.type === 'findSpot') {
+      // Первые разы подсказываем, потом хватает звука и стрелки
+      sfx.findSpot(); if ((meta.finds ?? 0) < 4 && !banner) banner = { text: T.findSpot, color: FIND_GLOW, until: now + 2600 };
+    } else if (e.type === 'find') {
+      const ink = FIND_INK[e.key], [name, what] = T.finds[e.key], times = meta.seenFinds?.[e.key] ?? 0;
+      sfx.find(); popScale = 1; flash = Math.max(flash, 0.3); if (!reduced) shake = Math.max(shake, 5);
+      burst(x, y, [ink, '#ffffff', FIND_GLOW], 60, 170, 1); for (const to of [46, 74]) rings.push({ r: 6, to, life: 1.2, color: to > 50 ? '#ffffff' : ink });
+      meta.finds = (meta.finds ?? 0) + 1; meta.seenFinds = { ...meta.seenFinds, [e.key]: times + 1 }; saveMeta();
+      banner = { text: name + '!', color: ink, until: now + 1500, big: true, next: times < 3 ? { text: what, color: C.text } : null };
+    } else if (e.type === 'findEnd') {
+      sfx.findEnd(); rings.push({ r: 40, to: 12, life: 0.8, color: FIND_INK[e.key] });
+    } else if (e.type === 'salvo') {
+      sfx.chip(); rings.push({ r: 10, to: 34, life: 0.6, color: FIND_INK.shard });
+    } else if (e.type === 'chip') {
+      sfx.chip(); burst(x, y, [FIND_INK.ring, '#ffffff'], 7, 70, 0.35);
     } else if (e.type === 'block') {
       sfx.block(); burst(x, y, [C.cyan, '#ffffff'], 10, 70, 0.4);
     } else if (e.type === 'event') {
@@ -2696,7 +2550,7 @@ function steering() {
 
 function update(dt) {
   if (freeze > 0) { freeze -= dt; return; }
-  const [ix, iy] = game.offer ? [0, 0] : steering();
+  const [ix, iy] = steering();
   acc += dt / 1000;
   while (acc >= STEP) {
     acc -= STEP;
@@ -2705,17 +2559,14 @@ function update(dt) {
     // Игрок летит ровно по тому направлению, которое попало в запись
     // Удар занимает один шаг: вместо направления полёта пишется направление на цель
     const foe = aimed && (aimed === game.boss || game.things.includes(aimed)) ? aimed : null; aimed = null;
-    const offer = game.offer, gift = offer && offer.items.includes(grabbed) ? grabbed : null; grabbed = null;
-    if (offer) want = [false, false];
-    const act = foe ? 3 : want.indexOf(true) + 1, code = gift ? encode(gift.x - offer.x, gift.y - offer.y, 3) : foe && !offer ? encode(foe.x - game.x, foe.y - game.y, 3) : encode(ix, iy, act), events = step(game, ...decode(code));
+    const act = foe ? 3 : want.indexOf(true) + 1, code = foe ? encode(foe.x - game.x, foe.y - game.y, 3) : encode(ix, iy, act), events = step(game, ...decode(code));
     tapeStep(tape, code); if (act && !foe) want[act - 1] = false;
     moved += Math.hypot(ix, iy) * STEP;
     if (events.length) react(events);
   }
   big = big ** (1 - Math.min(1, dt / 330)); // после перехода все плавно уменьшаются до нового размера
   // Камера чуть смотрит вперёд по ходу полёта
-  // а пока выбирают подарок, стоит ровно между тремя камнями
-  const q = game.offer, tx = q ? q.x - game.x : game.vx * 0.3, ty = q ? q.y - game.y : game.vy * 0.3, k = Math.min(1, dt / (q ? 160 : 420));
+  const tx = game.vx * 0.3, ty = game.vy * 0.3, k = Math.min(1, dt / 420);
   drift.x += (tx - drift.x) * k; drift.y += (ty - drift.y) * k;
   cam.x = game.x + drift.x; cam.y = game.y + drift.y;
   if (endAt && now > endAt) { screen = 'end'; endAt = 0; stick = null; }
@@ -2737,6 +2588,7 @@ function drawWorld(dt) {
   for (const e of order) {
     const danger = isDanger(game, e), [x, y] = toScreen(e.x + e.vx * ahead, e.y + e.vy * ahead), r = e.r * zoom * k;
     if (e.kind === 'gold') { drawGold(e, x, y, size(e.r)); continue; }
+    if (e.kind === 'find') { drawFind(e, x, y, size(e.r)); continue; }
     if (Math.abs(x - CX) > half || x < -r - 4 || y < -r - 4 || x > VW + r + 4 || y > VH + r + 4) {
       if (danger || e.kind === 'comet') edgeMark(x, y, r, e, danger ? C.red : C.cyan);
       continue;
@@ -2760,8 +2612,8 @@ function drawWorld(dt) {
     } else if (e.sharp > 0) {
       // Острый осколок: рыжий след, чтобы было видно, что он сейчас ударит
       const v = Math.hypot(e.vx, e.vy) || 1;
-      for (let i = 5; i > 0; i--) { ctx.globalAlpha = 0.95 - i * 0.15; rect(x - (e.vx / v) * i * 3 - 1, y - (e.vy / v) * i * 3 - 1, 3, 3, i > 2 ? '#e0662a' : GIFT_INK.shard); }
-      ctx.globalAlpha = 1; drawFood(game.stage, e.variant, x, y, size(e.r), grow, e.rot);
+      for (let i = 5; i > 0; i--) { ctx.globalAlpha = 0.95 - i * 0.15; rect(x - (e.vx / v) * i * 3 - 1, y - (e.vy / v) * i * 3 - 1, 3, 3, i > 2 ? '#e0662a' : FIND_INK.shard); }
+      ctx.globalAlpha = 1; drawFood(game.stage, e.variant, x, y, size(e.r), k, e.rot);
     } else if (!(e.lock > 0 && Math.floor(now / 60) % 2)) {
       if (e.ice) dots(x, y, r + 2, 5, C.cyan, now / 500 + e.id);
       drawFood(game.stage, e.variant, x, y, size(e.r), grow, e.rot);
@@ -2778,11 +2630,9 @@ function drawWorld(dt) {
     if (gh.s.kind === 'body') drawBody(gh.s.tier, x, y, size(gh.r), { k: gk, rot: gh.s.rot, variant: gh.s.variant });
     else drawFood(gh.stage, gh.s.variant, x, y, size(gh.r), gk, gh.s.rot);
   }
-  if (!game.offer) drawAim();
+  drawAim();
   drawBait();
-  drawOffer();
-  if (!game.over) { drawAura(ahead); drawBuddy(ahead, k, size); drawPlayer(ahead, k, size); if (!game.offer) { drawRing(ahead); drawMoons(ahead); } }
-  if (game.offer) drawOfferText();
+  if (!game.over) { drawAura(ahead); drawBuddy(ahead, k, size); drawPlayer(ahead, k, size); drawRing(ahead); drawMoons(ahead); }
   bolts = bolts.filter((b) => (b.life -= dt / 320) > 0);
   for (const b of bolts) drawBolt(b);
 }
@@ -2831,6 +2681,68 @@ function drawGold(e, x, y, r) {
   const q = reduced ? 3 : Math.round(2 + 2 * Math.sin(now / 160));
   rect(x - r * 0.4 - q, y - r * 0.5, q * 2 + 1, 1, '#ffffff'); rect(x - r * 0.4, y - r * 0.5 - q, 1, q * 2 + 1, '#ffffff');
 }
+// ---------- находки ----------
+
+const FIND_GLOW = '#8dffcf';
+const FIND_INK = { ring: '#e0b98a', trail: '#ff9a4a', aura: '#ff8ae6', frost: '#a8dcff', buddy: '#6dff9c', shard: '#ffb04a', magnet: '#b99aff', tiny: '#7fe3ff' };
+// Летящая находка: камень со знаком вопроса и расходящимися кругами. За экраном на неё показывает стрелка
+function drawFind(e, x, y, r) {
+  const R = Math.max(9, r + 2);
+  if (x < -R || y < -R || x > VW + R || y > VH + R) {
+    const a = Math.atan2(y - VH / 2, x - CX), mx = clamp(x, 12, VW - 12), my = clamp(y, 12, VH - 12);
+    for (let i = 0; i < 6; i++) for (let q = -i; q <= i; q++) rect(mx - Math.cos(a) * i * 1.6 - Math.sin(a) * q - 1, my - Math.sin(a) * i * 1.6 + Math.cos(a) * q - 1, 2, 2, FIND_GLOW);
+    return;
+  }
+  for (let i = 0; i < 2; i++) { const k = reduced ? 0.3 + i * 0.4 : (now / 1300 + i / 2) % 1; ctx.globalAlpha = 0.7 * (1 - k); dots(x, y, R + 3 + k * 15, 26, FIND_GLOW, i, 2); }
+  ctx.globalAlpha = 0.25; sprite(silhouette(R + 5, FIND_GLOW), x, y); ctx.globalAlpha = 1;
+  sprite(silhouette(R + 1, '#ffffff'), x, y); sprite(silhouette(R, '#1f6b58'), x, y); sprite(silhouette(R - 2, '#123b3a'), x, y);
+  text('?', x + 1, y - 7, reduced || Math.floor(now / 250) % 2 ? '#ffffff' : FIND_GLOW, { align: 'center', scale: 2 });
+}
+// Сколько осталось: значок и тающая полоска в углу. Перед концом мигает
+function drawBoon() {
+  const b = game.boon;
+  if (!b) return;
+  const ink = FIND_INK[b.key], low = b.t < 3 && !reduced && Math.floor(now / 120) % 2, w = 64;
+  frame(6, VH - 32, 26, 26, C.panel, low ? '#ffffff' : ink); drawIcon(ctx, b.key, 10, VH - 28, 2, [ink, '#ffffff']);
+  text(T.finds[b.key][0], 37, VH - 28, ink, { shadow: C.black });
+  frame(37, VH - 17, w, 8, C.panel, C.line); rect(38, VH - 16, (w - 2) * (b.t / b.max), 6, low ? '#ffffff' : ink);
+}
+function drawBuddy(ahead, k, size) {
+  const b = game.buddy;
+  if (!b) return;
+  const [x, y] = toScreen(b.x + b.vx * ahead, b.y + b.vy * ahead), r = Math.max(4, Math.round(radiusOf(game.stage) * zoom * BUDDY_SIZE));
+  drawBody(game.stage, x, y, r, { k, rot: now / 900, variant: 3, rim: b.rest > 0 ? '#2f7a4c' : C.green });
+  if (b.rest <= 0) dots(x, y, r + 5, 8, C.green, now / 200, 2);
+}
+// Аура - горящий круг, по его краю видно, докуда она достаёт. Холод - снежинки по кругу
+function drawAura(ahead) {
+  const [x, y] = toScreen(game.x + game.vx * ahead, game.y + game.vy * ahead), me = bulk(game) * zoom * big;
+  if (has(game, 'frost')) {
+    const far = me + FROST_REACH * big * 0.75;
+    ctx.globalAlpha = 0.08; sprite(silhouette(Math.round(far), '#a8dcff'), x, y);
+    for (let i = 0; i < 16; i++) { const a = (i / 16) * TAU + (reduced ? 0 : now / 2600), d = far + Math.sin(i * 2.3 + now / 700) * 5, fx = x + Math.cos(a) * d, fy = y + Math.sin(a) * d; ctx.globalAlpha = 0.8; rect(fx - 2, fy, 5, 1, '#cfeaff'); rect(fx, fy - 2, 1, 5, '#cfeaff'); }
+    ctx.globalAlpha = 1;
+  }
+  if (has(game, 'magnet') && !reduced) { for (let i = 0; i < 3; i++) { const q = (now / 900 + i / 3) % 1; ctx.globalAlpha = 0.45 * q; dots(x, y, 125 * (1 - q) + me, 36, FIND_INK.magnet, i, 1); } ctx.globalAlpha = 1; }
+  if (!has(game, 'aura')) return;
+  const { t: left } = game.boon, R = (me + AURA_REACH * big) * Math.min(1, (FIND_TIME.aura - left) / 0.15 + 0.3), dim = left < 1.5 && !reduced && Math.floor(now / 70) % 2 ? 0.5 : 1, ink = FIND_INK.aura;
+  ctx.globalAlpha = 0.13 * dim; sprite(silhouette(Math.round(R), ink), x, y); ctx.globalAlpha = 0.12 * dim; sprite(silhouette(Math.round(R * 0.72), ink), x, y);
+  const n = Math.round(R * 0.9);
+  for (let i = 0; i < n; i++) { const a = (i / n) * TAU + (reduced ? 0 : now / 900), h = reduced ? 3 : 2 + 5 * Math.abs(Math.sin(i * 1.7 + now / 90)); ctx.globalAlpha = 0.85 * dim; for (let q = 0; q < h; q += 2) rect(x + Math.cos(a) * (R + q) - 1, y + Math.sin(a) * (R + q) - 1, 2, 2, q < 2 ? '#ffffff' : q < 4 ? ink : '#b04ad0'); }
+  ctx.globalAlpha = 1;
+}
+function drawRing(ahead) {
+  if (!game.ring) return;
+  const spots = ringSpots(game), far = Math.hypot(spots[0][0] - game.x, spots[0][1] - game.y) * zoom * big, [x, y] = toScreen(game.x + game.vx * ahead, game.y + game.vy * ahead);
+  ctx.globalAlpha = 0.3; dots(x, y, far, 36, FIND_INK.ring, game.ringTurn); ctx.globalAlpha = 1;
+  spots.forEach(([sx, sy], i) => {
+    const a = Math.atan2(sy - game.y, sx - game.x);
+    for (let q = 1; q < 5; q++) { ctx.globalAlpha = 0.6 - q * 0.12; rect(x + Math.cos(a - q * 0.12) * far - 1, y + Math.sin(a - q * 0.12) * far - 1, 2, 2, FIND_INK.ring); }
+    ctx.globalAlpha = 1;
+    sprite(silhouette(RING_STONE + 1, '#fff0dc'), x + Math.cos(a) * far, y + Math.sin(a) * far); sprite(rock(RING_STONE, i % 5, now / 300 + i), x + Math.cos(a) * far, y + Math.sin(a) * far);
+  });
+}
+
 // Замедление: мир лиловеет, а кольцо вокруг игрока тает вместе с оставшимся временем
 function drawFrozen(ahead) {
   const [x, y] = toScreen(game.x + game.vx * ahead, game.y + game.vy * ahead), soft = Math.min(1, game.slow / 0.5);
@@ -2980,118 +2892,6 @@ function drawEmbers() {
   }
   ctx.globalAlpha = 1;
 }
-// ---------- подарки ----------
-
-// У каждого рукава свой цвет, а одиночные камни рыжий и лиловый
-const ARM_INK = ['#7fe3ff', '#e0b98a', '#6dff9c', '#ff8ae6'];
-const GIFT_INK = Object.fromEntries([...ARMS.flatMap((a, i) => a.map((key) => [key, ARM_INK[i]])), ['shard', '#ff9a4a'], ['tiny', '#b99aff'], ['hole', '#9f7bff'], ['slow', '#9fb8ff']]);
-const pairNo = (key) => GIFT_PAIRS.findIndex((p) => p.includes(key));
-const giftRadius = () => GIFT_SIZE * (reduced ? 1 : 1 + 0.06 * Math.sin(now / 260));
-// Мир темнеет, а три камня светятся. Кольцо вокруг камня заполняется, пока игрок в нём
-function drawOffer() {
-  const q = game.offer;
-  if (!q) return;
-  const show = Math.min(1, q.t / GIFT_READ), over = touchMode ? null : giftAt(pointer);
-  veil(0.62 * Math.min(1, q.t / 0.35));
-  for (const e of q.items) {
-    const [x, y] = toScreen(q.x + (e.x - q.x) * show, q.y + (e.y - q.y) * show), ink = GIFT_INK[e.key], top = isSuper(e.key), r = Math.round((giftRadius() + (top ? 2 : 0)) * show), glow = e.pair || top ? C.gold : ink;
-    if (r < 3) continue;
-    ctx.globalAlpha = 0.16; sprite(silhouette(r + 9, glow), x, y); ctx.globalAlpha = 0.3; sprite(silhouette(r + 5, glow), x, y); ctx.globalAlpha = 1;
-    sprite(silhouette(r + 1, glow), x, y); sprite(silhouette(r, '#131736'), x, y);
-    if (e.pair || top) dots(x, y, r + 7, 16, C.gold, now / 500, 2);
-    if (top) dots(x, y, r + 12, 22, '#ffffff', -now / 700, 1);
-    if (show === 1) drawIcon(ctx, e.key, Math.round(x) - 9, Math.round(y) - 9, 2, [ink, '#ffffff']);
-    if (e === over) dots(x, y, r + 4, 40, '#ffffff', 0, 3);
-  }
-}
-// Подписи поверх всего: у верхнего камня над ним, у нижних под ними
-// Где стоит камень и где его подпись. По этому же месту понимаем, на какой камень нажали
-function offerSpots() {
-  const q = game.offer;
-  return q.items.map((e) => {
-    const [sx, sy] = toScreen(e.x, e.y), [name, own] = T.gifts[e.key], lines = wrapText(e.pair ? T.pairs[pairNo(e.key)][1] : own, 98), high = 11 + lines.length * 9, x = clamp(sx, 53, VW - 53), arm = armOf(e.key), top = isSuper(e.key), under = e.y > q.y;
-    return { e, sx, sy, name, lines, high, x, arm, top, under, y: under ? sy + GIFT_SIZE + 17 : sy - GIFT_SIZE - 16 - high };
-  });
-}
-function giftAt(p) {
-  if (!game.offer || game.offer.t < GIFT_READ) return null;
-  const near = (o) => Math.min(Math.hypot(p.x - o.sx, p.y - o.sy) - GIFT_SIZE - 10, Math.abs(p.x - o.x) < 52 && p.y > Math.min(o.y, o.sy) - 4 && p.y < Math.max(o.y + o.high, o.sy) + 4 ? 0 : 99);
-  const best = offerSpots().sort((a, b) => near(a) - near(b))[0];
-  return near(best) <= 0 ? best.e : null;
-}
-function drawOfferText() {
-  const q = game.offer;
-  if (q.t < 0.3) return;
-  let low = 0;
-  offerSpots().forEach(({ e, sx, sy, name, lines, high, x, arm, top, under, y }) => {
-    // Четыре деления показывают, какой это шаг рукава
-    if (arm >= 0) for (let q = 0; q < ARMS[arm].length; q++) { const step = ARMS[arm].indexOf(e.key), w = q === 3 ? 6 : 4, px = x - 12 + q * 6, py = under ? sy + GIFT_SIZE + 9 : sy - GIFT_SIZE - 13; rect(px - 1, py - 1, w + 2, 6, C.black); rect(px, py, w, 4, q < step ? '#ffffff' : q === step ? (Math.floor(now / 260) % 2 || reduced ? GIFT_INK[e.key] : '#ffffff') : C.line); }
-    text(e.pair ? name + ' · ' + T.pairMark : name, x, y, e.pair || top ? C.gold : GIFT_INK[e.key], { align: 'center', shadow: C.black });
-    lines.forEach((s, n) => text(s, x, y + 11 + n * 9, C.text, { align: 'center', shadow: C.black }));
-    if (under) low = Math.max(low, y + high);
-  });
-  text(T.offer, CX, low + 10, q.t < GIFT_READ || Math.floor(now / 400) % 2 ? '#ffffff' : C.gold, { align: 'center', shadow: C.black });
-}
-function drawBuddy(ahead, k, size) {
-  const b = game.buddy;
-  if (!b) return;
-  const [x, y] = toScreen(b.x + b.vx * ahead, b.y + b.vy * ahead), r = Math.max(3, Math.round(radiusOf(game.stage) * zoom * BUDDY_SIZE)), armed = paired(game, 'buddy');
-  // В паре с рикошетом он вооружён: рыжая кайма гаснет, пока он отдыхает после удара
-  drawBody(game.stage, x, y, r, { k, rot: now / 900, variant: 3, rim: armed ? (b.rest > 0 ? '#8a5530' : GIFT_INK.shard) : C.green });
-  if (armed && b.rest <= 0) dots(x, y, r + 5, 8, GIFT_INK.shard, now / 200, 2);
-}
-// Аура: горящий круг вокруг игрока. По его краю видно, докуда она достаёт. Холод - редкие снежинки по кругу
-function drawAura(ahead) {
-  const [x, y] = toScreen(game.x + game.vx * ahead, game.y + game.vy * ahead), me = bulk(game) * zoom * big;
-  if (has(game, 'frost') && !game.offer) {
-    const far = me + FROST_REACH * big * 0.75;
-    for (let i = 0; i < 12; i++) { const a = (i / 12) * TAU + (reduced ? 0 : now / 2600), d = far + Math.sin(i * 2.3 + now / 700) * 5, fx = x + Math.cos(a) * d, fy = y + Math.sin(a) * d; ctx.globalAlpha = 0.55; rect(fx - 1, fy, 3, 1, '#cfeaff'); rect(fx, fy - 1, 1, 3, '#cfeaff'); }
-    ctx.globalAlpha = 1;
-  }
-  if (!(game.aura > 0)) return;
-  const all = auraTime(game), R = (me + auraReach(game) * big) * Math.min(1, (all - game.aura) / 0.15 + 0.3), dim = game.aura < 0.6 && !reduced && Math.floor(now / 70) % 2 ? 0.5 : 1, ink = GIFT_INK.aura;
-  ctx.globalAlpha = 0.13 * dim; sprite(silhouette(Math.round(R), ink), x, y); ctx.globalAlpha = 0.12 * dim; sprite(silhouette(Math.round(R * 0.72), ink), x, y);
-  // Языки пламени пляшут по краю
-  const n = Math.round(R * 0.9);
-  for (let i = 0; i < n; i++) { const a = (i / n) * TAU + (reduced ? 0 : now / 900), h = reduced ? 3 : 2 + 5 * Math.abs(Math.sin(i * 1.7 + now / 90)); ctx.globalAlpha = 0.85 * dim; for (let q = 0; q < h; q += 2) rect(x + Math.cos(a) * (R + q) - 1, y + Math.sin(a) * (R + q) - 1, 2, 2, q < 2 ? '#ffffff' : q < 4 ? ink : '#b04ad0'); }
-  ctx.globalAlpha = 1;
-}
-// Кольцо: камни кружат вокруг игрока. Светлая кайма отличает их от обычных
-function drawRing(ahead) {
-  if (!game.ring) return;
-  const spots = ringSpots(game), far = Math.hypot(spots[0][0] - game.x, spots[0][1] - game.y) * zoom * big, [x, y] = toScreen(game.x + game.vx * ahead, game.y + game.vy * ahead), fort = has(game, 'fort');
-  ctx.globalAlpha = 0.3; dots(x, y, far, 36, GIFT_INK.ring, game.ringTurn); ctx.globalAlpha = 1;
-  spots.forEach(([sx, sy], i) => {
-    const a = Math.atan2(sy - game.y, sx - game.x);
-    for (let q = 1; q < 5; q++) { ctx.globalAlpha = 0.6 - q * 0.12; rect(x + Math.cos(a - q * 0.12) * far - 1, y + Math.sin(a - q * 0.12) * far - 1, 2, 2, fort ? C.gold : GIFT_INK.ring); }
-    ctx.globalAlpha = 1;
-    sprite(silhouette(RING_STONE + 1, fort ? C.gold : '#fff0dc'), x + Math.cos(a) * far, y + Math.sin(a) * far); sprite(rock(RING_STONE, i % 5, now / 300 + i), x + Math.cos(a) * far, y + Math.sin(a) * far);
-  });
-}
-// Суперформы видно издалека: комета пышет огнём, а к сердцу стекает тьма
-function drawSuper(x, y, r) {
-  if (has(game, 'comet')) {
-    const v = Math.hypot(game.vx, game.vy) || 1, dx = game.vx / v, dy = game.vy / v;
-    for (let i = 0; i < 14; i++) { const q = (Math.random() - 0.5) * r * 1.9, d = r * 0.5 + Math.random() * r * 1.3; ctx.globalAlpha = 0.8; rect(x - dx * d - dy * q, y - dy * d + dx * q, 3, 3, ['#ffffff', '#ffe9a8', C.gold, '#ff9a4a', '#7fe3ff'][i % 5]); }
-    ctx.globalAlpha = 0.35; sprite(silhouette(r + 5, '#ff9a4a'), x, y); ctx.globalAlpha = 1;
-  }
-  if (has(game, 'heart')) {
-    const far = r + 58 * big, turn = reduced ? 0 : now / 900;
-    for (let i = 0; i < 60; i++) { const k = (i / 60 + (reduced ? 0 : now / 2200)) % 1, d = r + (1 - k) * (far - r), a = (i % 4) * (TAU / 4) + turn + (1 - k) * 2.4; ctx.globalAlpha = k * 0.75; rect(x + Math.cos(a) * d - 1, y + Math.sin(a) * d - 1, 2, 2, i % 5 ? '#8a5cff' : '#6dff9c'); }
-    ctx.globalAlpha = 0.5; dots(x, y, far, 46, '#8a5cff', -turn, 1); ctx.globalAlpha = 1; sprite(silhouette(r + 4, '#1a0b33'), x, y);
-  }
-}
-// Панцирь: каменная корка вокруг игрока. Пока отрастает, видны только готовые куски
-function drawCrust(x, y, r) {
-  const n = 12, done = game.crust > 0 ? Math.floor(n * (1 - game.crust / crustTime(game))) : n;
-  for (let i = 0; i < done; i++) {
-    const a = (i / n) * TAU + (game.crust > 0 ? 0 : game.rot * 0.3), w = i % 3 ? 5 : 6;
-    ctx.globalAlpha = game.crust > 0 ? 0.45 : 1;
-    rect(x + Math.cos(a) * (r + 5) - w / 2, y + Math.sin(a) * (r + 5) - w / 2, w, w, '#6b4f36'); rect(x + Math.cos(a) * (r + 5) - w / 2, y + Math.sin(a) * (r + 5) - w / 2, w - 2, w - 2, GIFT_INK.crust);
-  }
-  ctx.globalAlpha = 1;
-}
-
 // Прилив и звёздный час: кольцо вокруг игрока тает вместе с оставшимся временем
 function drawMood(ahead) {
   const ev = game.event, tide = ev?.kind === 'tide';
@@ -3153,12 +2953,10 @@ function drawPlayer(ahead, k, size) {
     const r = bulk(game) * zoom * big + 7;
     if (game.safe > 0.5 || Math.floor(now / 90) % 2) dots(x, y, r, 26, C.cyan, now / 500, 2);
   }
-  const rim = game.cracked ? (Math.floor(now / 140) % 2 ? '#ff4d6a' : '#ffd24a') : has(game, 'comet') ? '#ffe9a8' : has(game, 'heart') ? '#b99aff' : '#dff6ff';
+  const rim = game.cracked ? (Math.floor(now / 140) % 2 ? '#ff4d6a' : '#ffd24a') : game.boon && (game.boon.t > 3 || Math.floor(now / 120) % 2) ? FIND_INK[game.boon.key] : '#dff6ff';
   const r = size(bulk(game));
-  drawSuper(x, y, r);
   drawBody(game.stage, x, y, r, { k: k * (1 + popScale * 0.12), rot: lookOf(game.stage) === null ? game.rot : now / 1400, variant: 3, rim });
   if (game.cracked) drawCrack(x, y, r, game.rot, '#ff4d6a', '#ffe08a');
-  if (has(game, 'crust')) drawCrust(x, y, r * k);
   for (const q of rings) dots(...(q.x === undefined ? [x, y] : toScreen(q.x, q.y)), q.r + (q.to - q.r) * (1 - Math.min(1, q.life / 1.5) ** 2), 60, q.color, 0, 2);
 }
 
@@ -3180,16 +2978,14 @@ function drawHud() {
 
   let msg = null;
   if (banner && (banner.text === T.saved || banner.big) && now < banner.until) msg = [banner.text, banner.color, banner.big]; // рост виден и тогда, когда трещина осталась
-  else if (game.cracked) msg = [game.healed >= healNeed(game) ? T.mending : t('cracked', Math.max(1, healNeed(game) - game.healed)), Math.floor(now / 250) % 2 ? C.red : C.gold];
+  else if (game.cracked) msg = [t('cracked', Math.max(1, healNeed(game) - game.healed)), Math.floor(now / 250) % 2 ? C.red : C.gold];
   else if (banner && now < banner.until) msg = [banner.text, banner.color, banner.big];
   else {
     banner = banner?.next ? { ...banner.next, until: now + 2600 } : null;
     if (game.stage === 0 && moved < 1.2) msg = [touchMode ? T.hintTouch : T.hintMouse, C.text];
     else if (game.stage === 0 && game.total < 4) msg = [T.hintEat, C.text];
   }
-  // Взятые подарки стоят в левом нижнем углу
-  game.gifts.forEach((key, i) => { frame(5 + i * 17, VH - 20, 15, 15, C.panel, paired(game, key) ? C.gold : C.line); drawIcon(ctx, key, 8 + i * 17, VH - 17, 1, [GIFT_INK[key], '#ffffff']); });
-  if (msg && !game.over && !game.offer) {
+  if (msg && !game.over) {
     const big = msg[2] && textWidth(msg[0], 2) < VW - 10, w2 = textWidth(msg[0], big ? 2 : 1), my = Math.round(VH * 0.24);
     ctx.globalAlpha = 0.6; rect(CX - w2 / 2 - 6, my - 5, w2 + 12, big ? 24 : 17, C.bg); ctx.globalAlpha = 1;
     text(msg[0], CX, my, msg[1], { align: 'center', scale: big ? 2 : 1 });
@@ -3199,8 +2995,7 @@ function drawHud() {
   for (let i = 0; i < game.lives; i++) icon('life', 6 + i * 12, y + 44);
   const streak = comboOf(game);
   if (streak > 1) text(t('combo', streak), 6, y + (game.lives ? 58 : 46), streak >= 2 ? C.gold : C.green);
-  // Пока выбирают подарок, кнопки спрятаны: они закрывали подписи и всё равно не работают
-  if (!game.offer) { game.skills.forEach(drawSkill); drawStrike(); }
+  game.skills.forEach(drawSkill); drawStrike(); drawBoon();
   if (stick && !paused) {
     const dx = pointer.x - stick.x, dy = pointer.y - stick.y, l = Math.hypot(dx, dy) || 1, m = Math.min(l, 26);
     ctx.globalAlpha = 0.5;
@@ -3214,7 +3009,7 @@ function drawHud() {
 // Вторая способность стоит над первой
 const skillSpot = (i) => ({ x: VW - 32, y: VH - 44 - i * 54, r: 22 });
 function drawSkill(skill, i) {
-  const { x, y, r } = skillSpot(i), left = skill === 'shield' ? game.shield / SHIELD_TIME[game.up.shield] : skill === 'slow' ? game.slow / SLOW_TIME[game.up.slow] : skill === 'aura' ? game.aura / auraTime(game) : skill === 'hole' && game.hole ? game.hole.t / HOLE_TIME : skill === 'bait' && game.bait ? game.bait.t / BAIT_TIME[game.up.bait] : 0, on = left > 0, ready = canUse(game, skill), many = chargesOf(game, skill);
+  const { x, y, r } = skillSpot(i), left = skill === 'shield' ? game.shield / SHIELD_TIME[game.up.shield] : skill === 'slow' ? game.slow / SLOW_TIME[game.up.slow] : skill === 'hole' && game.hole ? game.hole.t / HOLE_TIME : skill === 'bait' && game.bait ? game.bait.t / BAIT_TIME[game.up.bait] : 0, on = left > 0, ready = canUse(game, skill), many = chargesOf(game, skill);
   ctx.globalAlpha = ready || on ? 0.9 : 0.5;
   sprite(silhouette(r, C.panel2), x, y);
   dots(x, y, r, Math.round(44 * (on ? left : readyPart(game, skill))), on ? '#ffffff' : ready ? INKS[skill][0] : C.dim, -Math.PI / 2, 2);
@@ -3267,9 +3062,7 @@ function drawStageRow(y, reached) {
 
 function drawEnd() {
   veil(0.78);
-  // Пройденный путь: на широком экране справа, на высоком снизу, а если места нет, рядом с кнопками меню
-  const side = VW > 440, tall = !side && VH >= 462 ? 128 : 0, y = Math.floor((VH - 330 - tall) / 2) + 6;
-  if (side) { const R = Math.min(100, VW / 2 - 118 - 8); drawPath(CX + 112 + R, Math.floor(VH / 2), R - 8, game.gifts, { small: true }); } else if (tall) drawPath(CX, y + 324 + 66, 56, game.gifts, { small: true });
+  const y = Math.floor((VH - 330) / 2) + 6;
   text(T.dead, CX, y, C.red, { align: 'center', scale: 2 });
   drawBody(game.stage, CX, y + 64, 36, { rot: now / 1400, variant: 3 });
   text(t('size', game.stage + 1), CX, y + 108, C.dim, { align: 'center' });
@@ -3278,8 +3071,7 @@ function drawEnd() {
   text(String(game.score), CX, y + 142, C.gold, { align: 'center', scale: 4, shadow: '#7a4b12' });
   text(record ? T.record : t('best', meta.best), CX, y + 176, record ? C.green : C.dim, { align: 'center' });
   text(t('stones', game.total, clock(game.time)), CX, y + 187, C.text, { align: 'center' });
-  // Рядом с пылью видна следующая цель
-  const goal = PATH && nextStone(), plain = t('dust', game.dust), long = goal ? plain + ' · ' + (PRICES[goal] <= meta.dust ? T.stoneReady : t('toStone', PRICES[goal] - meta.dust)) : plain, gain = textWidth(long) < 196 ? long : plain, gw = textWidth(gain);
+  const gain = t('dust', game.dust), gw = textWidth(gain);
   text(gain, CX + 6, y + 199, C.cyan, { align: 'center' });
   icon('dust', CX - gw / 2 - 7, y + 198);
   drawStageRow(y + 216, game.stage);
@@ -3334,27 +3126,24 @@ function drawMenu() {
 
 // ---------- улучшения ----------
 
-const INKS = { strike: ['#ffd24a', '#ffffff'], medal: ['#ffd24a', '#fff6b8'], dust: ['#4aa8f0', '#e4f7ff'], life: ['#ff4d6a', '#ffd0d8'], dash: ['#7fe3ff'], aura: ['#ff8ae6', '#ffffff'], pulse: ['#b99aff', '#ffffff'], shield: ['#ff7d95', '#ffffff'], slow: ['#b99aff', '#ffffff'], hole: ['#b99aff', '#ffffff'], bait: ['#ff9a4a', '#ffffff'] };
+const INKS = { strike: ['#ffd24a', '#ffffff'], medal: ['#ffd24a', '#fff6b8'], dust: ['#4aa8f0', '#e4f7ff'], life: ['#ff4d6a', '#ffd0d8'], dash: ['#7fe3ff'], pulse: ['#b99aff', '#ffffff'], shield: ['#ff7d95', '#ffffff'], slow: ['#b99aff', '#ffffff'], hole: ['#b99aff', '#ffffff'], bait: ['#ff9a4a', '#ffffff'] };
 const icon = (name, x, y, k = 1, flat = null) => drawIcon(ctx, name, x, y, k, flat ? [flat, flat] : INKS[name]);
-// Самый дешёвый камень из тех, что уже можно открыть
-const nextStone = () => Object.keys(PRICES).filter((k) => canOpen(meta.open, k)).sort((a, b) => PRICES[a] - PRICES[b])[0];
-const affordable = () => PATH ? PRICES[nextStone()] <= meta.dust : NODES.some((n) => isNear(meta.up, n) && n.price <= meta.dust);
+const affordable = () => NODES.some((n) => isNear(meta.up, n) && n.price <= meta.dust);
 // Способностей можно купить несколько, а в партию берут одну, со «Вторым местом» две.
 // Порядок важен: первая на пробеле, вторая на правой кнопке мыши
-const owned = () => (PATH ? [] : SKILLS.filter((key) => meta.up[key])), slots = () => (meta.up.slot ? 2 : 1);
+const owned = () => SKILLS.filter((key) => meta.up[key]), slots = () => (meta.up.slot ? 2 : 1);
 function picked() {
   const have = owned(), out = [];
   for (const key of [meta.skill, meta.skill2, ...have]) if (out.length < slots() && have.includes(key) && !out.includes(key)) out.push(key);
   return out;
 }
 function upForRun() {
-  if (PATH) return {};
   const up = { ...meta.up };
   for (const key of SKILLS) delete up[key];
   for (const key of picked()) up[key] = meta.up[key];
   return up;
 }
-const hintOf = (key, i) => t(['hintSkill', 'hintSecond'][i] + (touchMode ? 'Touch' : 'Mouse'), (T.gifts[key] ?? T.nodes[key])[0]);
+const hintOf = (key, i) => t(['hintSkill', 'hintSecond'][i] + (touchMode ? 'Touch' : 'Mouse'), T.nodes[key][0]);
 // Ставит способность на место i. Если она уже летит на другом месте, они меняются
 function setSkill(i, key) {
   const list = picked(), was = list.indexOf(key);
@@ -3385,10 +3174,9 @@ function playRow(y, h, label) {
 function shopButton(x, y, w) {
   // Кнопка светится, когда уже можно что-то купить
   const glow = affordable(), lit = glow && (reduced || Math.floor(now / 450) % 2);
-  const label = PATH ? T.path : T.upgrades;
-  button(x, y, w, 22, '', PATH ? openPath : openTree, { color: glow ? '#1c5f86' : C.panel2 });
-  text(label, x + w / 2 + 7, y + 7, lit ? '#ffffff' : C.cyan, { align: 'center' });
-  icon('dust', Math.round(x + w / 2 - textWidth(label) / 2 - 7), y + 6);
+  button(x, y, w, 22, '', openTree, { color: glow ? '#1c5f86' : C.panel2 });
+  text(T.upgrades, x + w / 2 + 7, y + 7, lit ? '#ffffff' : C.cyan, { align: 'center' });
+  icon('dust', Math.round(x + w / 2 - textWidth(T.upgrades) / 2 - 7), y + 6);
 }
 function twoButtons(y) {
   if (!API) return shopButton(CX - 80, y, 160);
@@ -3397,78 +3185,6 @@ function twoButtons(y) {
   const place = screen === 'end' && result?.day?.place, label = place ? t('place', place) : screen === 'end' && sending ? (sending === 'busy' ? T.sending : T.notSent) : T.scores;
   button(CX + 2, y, 102, 22, label, () => openScores(place ? 'day' : tab), { color: place ? '#6b4a12' : C.panel2, ink: C.gold });
 }
-// ---------- путь ----------
-
-// Рукава закручены вокруг астероида, четвёртый узел каждого - суперформа. Одиночные стоят между рукавами
-let look = '';
-function pathSpots(cx, cy, R) {
-  const at = (r, a) => [cx + Math.cos(a) * r, cy + Math.sin(a) * r], out = {};
-  ARMS.forEach((arm, b) => arm.forEach((key, i) => { out[key] = at(R * (0.34 + i * 0.22), -Math.PI / 2 + b * TAU / ARMS.length + i * 0.42); }));
-  LOOSE.forEach((key, i) => { out[key] = at(R * 0.95, -Math.PI / 2 + i * TAU / LOOSE.length + 0.36); });
-  return out;
-}
-function drawPath(cx, cy, R, have, { small = false } = {}) {
-  const spots = pathSpots(cx, cy, R), r = small ? 6 : 11;
-  ARMS.forEach((arm, b) => {
-    // Звёздная пыль рукава, а поверх неё дорожка: пройденная горит
-    for (let i = 0; i < R * 1.6; i++) { const k = (i * 0.618) % 1, q = Math.sin(i * 12.9) * 0.34 * (1.1 - k * 0.5), a = -Math.PI / 2 + b * TAU / ARMS.length + ((k * 1.1 + 0.02 - 0.34) / 0.22) * 0.42 + q; ctx.globalAlpha = 0.35; rect(cx + Math.cos(a) * R * (k * 1.1 + 0.02), cy + Math.sin(a) * R * (k * 1.1 + 0.02), 1, 1, ARM_INK[b]); }
-    ctx.globalAlpha = 1;
-    let from = [cx, cy];
-    for (const key of arm) {
-      const to = spots[key], lit = have.includes(key), n = Math.round(Math.hypot(to[0] - from[0], to[1] - from[1]) / (lit ? 2 : 4));
-      for (let i = 0; i < n; i++) rect(from[0] + (to[0] - from[0]) * i / n - (lit ? 1 : 0), from[1] + (to[1] - from[1]) * i / n - (lit ? 1 : 0), lit ? 2 : 1, lit ? 2 : 1, lit ? ARM_INK[b] : C.line);
-      if (lit && !reduced) { const k = (now / 1100 + arm.indexOf(key) * 0.25) % 1; rect(from[0] + (to[0] - from[0]) * k - 1, from[1] + (to[1] - from[1]) * k - 1, 3, 3, '#ffffff'); }
-      from = to;
-    }
-  });
-  drawBody(1, cx, cy, small ? 7 : 12, { rot: now / 1600, rim: '#dff6ff' });
-  for (const [key, [x, y]] of Object.entries(spots)) {
-    const lit = have.includes(key), top = isSuper(key), ink = GIFT_INK[key], q = r + (top ? (small ? 2 : 4) : 0);
-    if (lit) { ctx.globalAlpha = 0.25; sprite(silhouette(q + 4, top ? C.gold : ink), x, y); ctx.globalAlpha = 1; }
-    const shut = !lit && !unlocked(meta.open, key), can = shut && canOpen(meta.open, key), rich = can && PRICES[key] <= meta.dust;
-    if (rich && !small) { ctx.globalAlpha = reduced ? 0.3 : 0.2 + 0.15 * Math.sin(now / 300); sprite(silhouette(q + 4, C.cyan), x, y); ctx.globalAlpha = 1; }
-    sprite(silhouette(q + 1, lit ? (top ? C.gold : ink) : rich ? C.cyan : shut ? '#1b2145' : top ? '#6b5a2a' : C.line), x, y); sprite(silhouette(q, lit ? '#1c2450' : C.bg), x, y);
-    drawIcon(ctx, key, Math.round(x) - 4, Math.round(y) - 4, 1, lit ? [ink, '#ffffff'] : shut ? (rich ? ['#4aa8f0', '#e4f7ff'] : ['#2c3568', '#38427c']) : [ink, '#aab4e8']);
-    if (!small && look === key) dots(x, y, q + 5, 14, '#ffffff', now / 500, 2);
-    if (can && !small) { const price = String(PRICES[key]), w = textWidth(price); rect(x - w / 2 - 2, y + q - 2, w + 4, 9, C.black); text(price, x, y + q - 1, rich ? C.cyan : C.dim, { align: 'center' }); }
-  }
-  return spots;
-}
-let opened = null;
-function openPath() {
-  keepRecord(); sendRun(); screen = 'path'; clearFx(); opened = null;
-  look = nextStone() ?? look; // сразу видно, на что копить
-}
-function openStone(key) {
-  if (!canOpen(meta.open, key)) return;
-  if (PRICES[key] > meta.dust) { toast = { text: T.poor, until: now + 1300 }; return; }
-  meta.dust -= PRICES[key]; meta.open = [...meta.open, key]; opened = { key, at: now };
-  saveMeta(); sfx.buy(); checkMedals(); toast = { text: T.nowOpen, until: now + 2200 };
-}
-function drawPathScreen() {
-  const have = meta.route ?? [], R = Math.min(VW / 2 - 14, (VH - 146) / 2 - 18, 190), cy = 38 + (VH - 146) / 2 + 3;
-  look ||= have[have.length - 1] ?? 'ring';
-  const money = String(meta.dust); icon('dust', CX - textWidth(money) / 2 - 8, 26); text(money, CX + 5, 27, C.cyan, { align: 'center' });
-  text(T.pathTitle, CX, 9, C.gold, { align: 'center', scale: 2 });
-  const spots = drawPath(CX, cy, R, have);
-  for (const [key, [x, y]] of Object.entries(spots)) hot.push({ x: x - 15, y: y - 15, w: 30, h: 30, fn: () => { look = key; } });
-  const [name, what] = T.gifts[look], y = VH - 100, by = y + 42, arm = armOf(look), top = isSuper(look), note = have.includes(look) ? T.pathLast : (meta.seenGifts ?? []).includes(look) ? T.pathHint : T.pathNew;
-  if (opened && now - opened.at < 900) { const [x, y0] = spots[opened.key], k = (now - opened.at) / 900; ctx.globalAlpha = 1 - k; for (const to of [30, 48, 66]) dots(x, y0, 10 + to * k, 28, GIFT_INK[opened.key], k * 2, 2); ctx.globalAlpha = 1; }
-  frame(CX - 104, y, 208, 60, C.panel, C.line);
-  drawIcon(ctx, look, CX - 97, y + 9, 2, [GIFT_INK[look], '#ffffff']);
-  text(name, CX - 71, y + 7, top ? C.gold : GIFT_INK[look]);
-  if (arm >= 0) text(top ? T.superMark : T.arms[arm] + ' ' + (ARMS[arm].indexOf(look) + 1) + '/4', CX + 99, y + 7, C.dim, { align: 'right' });
-  wrapText(what, 168).forEach((line, i) => text(line, CX - 71, y + 18 + i * 9, C.text));
-  if (unlocked(meta.open, look)) text(note, CX, by + 4, have.includes(look) ? C.green : C.dim, { align: 'center' });
-  else if (canOpen(meta.open, look)) {
-    const rich = PRICES[look] <= meta.dust, label = t('openFor', PRICES[look]);
-    button(CX - 99, by, 198, 14, '', () => openStone(look), { color: rich ? C.go : C.panel2 });
-    text(label, CX - 6, by + 3, rich ? '#ffffff' : C.dim, { align: 'center' }); icon('dust', Math.round(CX + textWidth(label) / 2) - 2, by + 2);
-  } else text(t('first', T.gifts[ARMS[arm].find((k) => canOpen(meta.open, k))][0]), CX, by + 4, C.dim, { align: 'center' });
-  button(CX - 104, VH - 36, 134, 30, T.play, start, { color: C.go, primary: true, scale: 2 });
-  button(CX + 35, VH - 36, 69, 30, T.toMenu, toMenu);
-}
-
 // ---------- древо ----------
 
 let chosen = '', near = true, camera = [0, 0], grab = null, bought = null;
@@ -3571,17 +3287,18 @@ function drawMedals() {
   if (pages > 1) { button(CX - 104, y, 44, 26, '', () => { page = (page + pages - 1) % pages; }); button(CX + 60, y, 44, 26, '', () => { page = (page + 1) % pages; }); for (let i = 0; i < 6; i++) { rect(CX - 86 + i, y + 12 - i, 2, i * 2 + 1, C.text); rect(CX + 84 - i, y + 12 - i, 2, i * 2 + 1, C.text); } }
   button(CX - 56, y, 112, 26, T.toMenu, toMenu, { primary: true });
 }
-// Правила в пяти картинках
+// Правила в шести картинках
 function drawHow() {
   const y = Math.max(8, Math.floor((VH - 330) / 2)), rot = now / 1400;
   text(T.howTitle, CX, y, C.gold, { align: 'center', scale: 2 });
   T.how.forEach((line, i) => {
-    const ry = y + 24 + i * 51, x = CX - 82, cy = ry + 23;
-    frame(CX - 104, ry, 208, 48, C.panel, C.line);
+    const ry = y + 22 + i * 43, x = CX - 82, cy = ry + 20;
+    frame(CX - 104, ry, 208, 41, C.panel, C.line);
     if (i === 0) { for (let q = 0; q < 3; q++) sprite(rock(4, q, rot), x - 13 + q * 5, cy - 11 + q * 9); drawBody(1, x + 6, cy, 9, { rot, rim: '#dff6ff' }); }
     else if (i === 1) { drawBody(2, x, cy, 9, { rot }); dots(x, cy, 14, 14, C.green, now / 900, 2); }
     else if (i === 2) drawBody(6, x, cy, 13, { rot, rim: '#ff4d6a' });
     else if (i === 3) { drawBody(3, x, cy, 12, { rot, rim: '#ffd24a' }); drawCrack(x, cy, 12, 0.3, '#ff4d6a', '#ffe08a'); }
+    else if (i === 5) drawFind({}, x, cy, 9);
     else { sprite(silhouette(16, '#5a3f10'), x, cy); dots(x, cy, 16, 34, C.gold, 0, 2); icon('strike', x - 9, cy - 9, 2); }
     const lines = wrapText(line, 156);
     lines.forEach((s, k) => text(s, CX - 58, cy - lines.length * 5 + 1 + k * 10, C.text));
@@ -3634,7 +3351,7 @@ const today = () => new Date(Date.now() + 3 * 3600e3).toISOString().slice(0, 10)
 function keepRun() {
   // Слабее своего результата за сегодня не отправляем: место от него не изменится
   if (sent || !API || !game || !game.score || (meta.sent && meta.sent.day === today() && meta.sent.score >= game.score)) return null;
-  const score = game.score, day = today(), body = { do: 'submit', rules: RULES, ...player(), seed: tape.seed, up: tape.up, open: tape.open, view: tape.view, views: tape.views, log: pack(tape.runs), score };
+  const score = game.score, day = today(), body = { do: 'submit', rules: RULES, ...player(), seed: tape.seed, up: tape.up, view: tape.view, views: tape.views, log: pack(tape.runs), score };
   const old = store.get('unsent');
   if (!old || old.day !== day || old.body.score < score) store.set('unsent', { body, day });
   return { body, day };
@@ -3760,12 +3477,8 @@ const inPlay = () => screen === 'play' && !paused && !game.over;
 canvas.addEventListener('pointerdown', (e) => {
   touchMode = e.pointerType !== 'mouse';
   if (e.button) return;
-  if (inPlay() && game.offer) {
-    grabbed = giftAt({ x: (e.clientX * DPR) / S, y: (e.clientY * DPR) / S });
-    if (grabbed && stick) { unlockAudio(); return; } // нажали вторым пальцем: первый так и управляет полётом
-  }
   // Способность срабатывает сразу и не сбивает палец, который управляет полётом
-  if (inPlay() && touchMode && !game.offer) {
+  if (inPlay() && touchMode) {
     const near = game.skills.map((_, i) => { const spot = skillSpot(i); return [Math.hypot((e.clientX * DPR) / S - spot.x, (e.clientY * DPR) / S - spot.y) - spot.r, i]; }).sort((a, b) => a[0] - b[0])[0];
     if (near && near[0] < 8) { unlockAudio(); want[near[1]] = true; return; }
     const p = { x: (e.clientX * DPR) / S, y: (e.clientY * DPR) / S }, spot = strikeSpot();
@@ -3789,7 +3502,7 @@ canvas.addEventListener('pointermove', (e) => {
     if (Math.hypot(dx, dy) > 5) grab.moved = true;
     if (grab.moved) camera = [grab.camera[0] - dx * k, grab.camera[1] - dy * k];
   }
-  canvas.style.cursor = hot.some((r) => inside(pointer, r)) || (inPlay() && giftAt(pointer)) || (screen === 'shop' && nodeAt(pointer)) ? 'pointer' : 'default';
+  canvas.style.cursor = hot.some((r) => inside(pointer, r)) || (screen === 'shop' && nodeAt(pointer)) ? 'pointer' : 'default';
   // Джойстик едет за пальцем, чтобы разворот всегда был быстрым
   if (stick) { const dx = pointer.x - stick.x, dy = pointer.y - stick.y, l = Math.hypot(dx, dy); if (l > 34) { stick.x += (dx / l) * (l - 34); stick.y += (dy / l) * (l - 34); } }
 });
@@ -3809,7 +3522,7 @@ canvas.addEventListener('pointerup', (e) => {
 canvas.addEventListener('pointercancel', () => { press = null; stick = null; grab = null; });
 // Кнопки мыши слушаем отдельно: pointerdown не приходит, если вторая кнопка нажата, пока держат первую
 canvas.addEventListener('mousedown', (e) => {
-  if (touchMode || !inPlay() || game.offer || press || (e.button !== 0 && e.button !== 2)) return;
+  if (touchMode || !inPlay() || press || (e.button !== 0 && e.button !== 2)) return;
   // Щелчок по красной с полным зарядом - удар, мимо - обычная способность
   if (e.button === 0) {
     setPointer(e);
@@ -3824,8 +3537,6 @@ addEventListener('keydown', (e) => {
   if (e.ctrlKey || e.metaKey) return;
   if (/^(Arrow|Key[WASD]$)/.test(e.code)) { keys.add(e.code); if (e.code.startsWith('Arrow')) e.preventDefault(); return; }
   if (e.repeat) return;
-  // С клавиатуры камни берут цифрами: слева направо
-  if (/^Digit[123]$/.test(e.code) && inPlay() && game.offer?.t >= GIFT_READ) { grabbed = [...game.offer.items].sort((a, b) => a.x - b.x)[e.code[5] - 1] ?? null; return; }
   if (e.code === 'KeyQ' && inPlay()) { tryStrike(closestFoe()); return; }
   if ((e.code === 'Space' || e.code === 'KeyE') && inPlay()) { e.preventDefault(); want[e.code === 'KeyE' ? 1 : 0] = true; return; }
   if (e.code === 'Space' || e.code === 'Enter') { e.preventDefault(); unlockAudio(); hot.find((r) => r.primary)?.fn(); } else if (e.code === 'Escape') {
@@ -3864,7 +3575,6 @@ function draw(dt) {
   const live = paused ? 0 : dt;
   if (screen === 'menu') drawMenu();
   else if (screen === 'shop') drawShop();
-  else if (screen === 'path') drawPathScreen();
   else if (screen === 'scores') drawScores();
   else if (screen === 'medals') drawMedals();
   else if (screen === 'how') drawHow();
@@ -3879,11 +3589,10 @@ function draw(dt) {
     if (screen === 'play') { drawHud(); if (paused) drawPause(); } else drawEnd();
   }
   drawMedal();
-  const low = screen === 'path' ? VH - 98 : VH; // не закрывает кнопку игры
   if (toast && now < toast.until) {
     const w = textWidth(toast.text) + 14;
-    frame(CX - w / 2, low - 24, w, 17, C.panel2, C.gold);
-    text(toast.text, CX, low - 19, C.text, { align: 'center' });
+    frame(CX - w / 2, VH - 24, w, 17, C.panel2, C.gold);
+    text(toast.text, CX, VH - 19, C.text, { align: 'center' });
   }
 }
 
