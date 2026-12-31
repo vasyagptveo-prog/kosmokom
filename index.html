@@ -247,17 +247,31 @@ const between = (g, a, b) => a + rand(g) * (b - a);
 // Партия дня: находки и события идут из своих жребиев, поэтому их порядок у всех одинаковый,
 // как бы кто ни летал. В обычной партии жребий один на всё
 const DAILY = 'day-';
+// Условие дня: каждый день у партии дня своё правило, одно на всех. Его видно по дате в номере мира,
+// а номер подписан сервером, поэтому выбрать условие поудобнее нельзя. Идут по кругу
+const TWISTS = ['dash', 'finds', 'double', 'bosses', 'magnet', 'turbo', 'moons', 'storm', 'tiny', 'hole'];
+const TWIST_FROM = '2027-01-01'; // с этого дня, раньше партия дня была без условий
+const TWIST_KIT = { dash: { dash: 3, dash2: 2 }, magnet: { pull: 2 }, moons: { moon: 3 }, storm: { often: 1, rain: 1, tail: 1, pair: 1 }, hole: { hole: 2, life: 1 }, turbo: { life: 1 } };
+const TURBO = 1.3, TURBO_FOE = 1.15, FIND_OFTEN = 0.4, STORM_OFTEN = 0.4, EARLY_FROM = 2, EARLY_EVERY = 4, EARLY_HP = 5;
+const dayNumber = (day) => Math.round(Date.parse(day + 'T00:00:00Z') / 864e5);
+function twistOn(day) {
+  if (!/^\d{4}-\d\d-\d\d$/.test(day) || day < TWIST_FROM) return '';
+  const n = dayNumber(day) - dayNumber(TWIST_FROM);
+  return n >= 0 ? TWISTS[n % TWISTS.length] : '';
+}
+const twistOf = (seed) => (seed.startsWith(DAILY) ? twistOn(seed.slice(DAILY.length, DAILY.length + 10)) : '');
 const lotOf = (g, key) => (g.lots ? g.lots[key] : g);
 const px = (g, v) => v / zoomOf(g.stage);
 
 // finds: false - партия без находок, для сравнения и проверок
-function createGame({ seed, view = { w: 216, h: 400 }, up = {}, finds = true }) {
+function createGame({ seed, view = { w: 216, h: 400 }, up: bought = {}, finds = true }) {
+  const twist = twistOf(seed), up = { ...bought, ...TWIST_KIT[twist] };
   const g = {
-    rng: hashSeed(seed), lots: seed.startsWith(DAILY) ? { find: { rng: hashSeed(seed + ':find') }, event: { rng: hashSeed(seed + ':event') } } : null, power: powerOf(up), crackAt: 0, grownAt: -9, time: 0, nextId: 1, stage: up.start ?? 0, up: { ...up }, lives: up.life ?? 0, dust: 0, skills: skillsIn(up), waits: { dash: 0, pulse: 0, shield: 0, slow: 0, hole: 0, bait: 0 }, ram: 0, shield: 0, slow: 0, orbit: 0, hole: null, bait: null, embers: [], rush: 0, streak: 0, lastEat: -9, got: 0, total: 0, score: 0, hits: 0, charge: 0, mendAt: 0,
+    twist, rng: hashSeed(seed), lots: seed.startsWith(DAILY) ? { find: { rng: hashSeed(seed + ':find') }, event: { rng: hashSeed(seed + ':event') } } : null, power: powerOf(bought), crackAt: 0, grownAt: -9, time: 0, nextId: 1, stage: up.start ?? 0, up: { ...up }, lives: up.life ?? 0, dust: 0, skills: skillsIn(up), waits: { dash: 0, pulse: 0, shield: 0, slow: 0, hole: 0, bait: 0 }, ram: 0, shield: 0, slow: 0, orbit: 0, hole: null, bait: null, embers: [], rush: 0, streak: 0, lastEat: -9, got: 0, total: 0, score: 0, hits: 0, charge: 0, mendAt: 0,
     x: 0, y: 0, vx: 0, vy: 0, rot: 0, spin: 0.6, stones: [], cracked: false, healed: 0, safe: 0,
     things: [], over: false, view, waveEnd: 0, nextFoe: 0,
-    event: null, nextEvent: EVENT_FIRST[up.often ?? 0], lastEvent: '', boss: null, met: 0, nextPrey: 0,
-    boon: null, bag: [], nextFind: finds ? FIND_FIRST : Infinity, ring: 0, ringTurn: 0, buddy: null,
+    event: null, nextEvent: EVENT_FIRST[up.often ?? 0] * (twist === 'storm' ? 0.6 : 1), lastEvent: '', boss: null, met: 0, nextPrey: 0,
+    boon: null, bag: [], nextFind: finds ? FIND_FIRST * (twist === 'finds' ? 0.5 : 1) : Infinity, ring: 0, ringTurn: 0, buddy: null,
   };
   populate(g, true);
   return g;
@@ -280,7 +294,7 @@ function addThing(g, danger, first) {
     // Летят примерно в сторону игрока, но с промахом, чтобы можно было увернуться
     // и чем дальше после Солнца, тем точнее целятся
     const miss = missOf(paceStage(g));
-    const dir = a + Math.PI + between(g, -miss, miss), v = px(g, between(g, 13, 27) + rushOf(paceStage(g))) / (1 + (tier - g.stage) * 0.35);
+    const dir = a + Math.PI + between(g, -miss, miss), v = px(g, between(g, 13, 27) + rushOf(paceStage(g))) * (g.twist === 'turbo' ? TURBO_FOE : 1) / (1 + (tier - g.stage) * 0.35);
     Object.assign(e, { kind: 'body', tier, r: radiusOf(tier), vx: cos(dir) * v, vy: sin(dir) * v });
   } else {
     const v = px(g, between(g, 0, 9)), dir = rand(g) * 6.28;
@@ -377,13 +391,13 @@ function happen(g, events) {
     }
     done = !g.things.some(isGuest);
   }
-  if (done) { g.event = null; const gap = EVENT_GAP[level(g, 'often')]; g.nextEvent = g.time + between(g, gap[0], gap[1]); }
+  if (done) { g.event = null; const gap = EVENT_GAP[level(g, 'often')]; g.nextEvent = g.time + between(g, gap[0], gap[1]) * (g.twist === 'storm' ? STORM_OFTEN : 1); }
 }
 
 // ---------- боссы ----------
 
 // Который босс пора выпускать, или -1. Пропущенные этапы не копят очередь
-function bossDue(g) { const n = Math.floor((g.stage - BOSS_FROM) / BOSS_EVERY); return n >= g.met ? n : -1; }
+function bossDue(g) { const early = g.twist === 'bosses', n = Math.floor((g.stage - (early ? EARLY_FROM : BOSS_FROM)) / (early ? EARLY_EVERY : BOSS_EVERY)); return n >= g.met ? n : -1; }
 const exposed = (b) => !b.hidden && b.safe <= 0 && b.act !== 'leave';
 // С каждым боссом быстрее, а на половине сил он злится
 const fury = (b) => Math.min(2, 1.1 + 0.1 * b.n) * (b.mad ? 1.25 : 1);
@@ -395,7 +409,7 @@ function fight(g, events, pace) {
   if (!b) {
     const n = bossDue(g);
     if (n < 0 || g.event || g.time < g.grownAt + 2) return;
-    const a = rand(g) * Math.PI * 2, far = reachOf(g) * 1.1, hp = BOSS_HP + BOSS_HP_MORE * (Math.min(BOSS_HP_STEPS, n) + Math.round(BOSS_HP_TREE * g.power)); // против прокачанного сил больше
+    const a = rand(g) * Math.PI * 2, far = reachOf(g) * 1.1, hp = (g.twist === 'bosses' ? EARLY_HP : BOSS_HP) + BOSS_HP_MORE * (Math.min(BOSS_HP_STEPS, n) + Math.round(BOSS_HP_TREE * g.power)); // против прокачанного сил больше
     g.met = n + 1;
     b = g.boss = { boss: true, n, kind: BOSSES[n % BOSSES.length], x: g.x + cos(a) * far, y: g.y + sin(a) * far, vx: 0, vy: 0, dx: 0, dy: 1, hp, max: hp, safe: 0, act: 'in', t: 4, turn: 0, age: 0, left: 0, mad: false, ate: 0, landed: false, hidden: false, r: 0, far: 0 };
     // Обычные красные расступаются
@@ -568,7 +582,7 @@ function runaway(g, e, pace) {
 // Впитанные камни раздувают игрока. Предел 20% выбран так, чтобы ровесник
 // оставался опасным и на глаз: он всё ещё больше 80% размера игрока.
 const girth = (g) => radiusOf(g.stage) * (1 + SWELL * Math.min(1, g.got / needOf(g.stage)));
-const bulk = (g) => girth(g) * (has(g, 'tiny') ? TINY : 1);
+const bulk = (g) => girth(g) * (has(g, 'tiny') || g.twist === 'tiny' ? TINY : 1);
 const touches = (g, e, slack) => hypot(e.x - g.x, e.y - g.y) < bulk(g) + e.r - slack;
 
 // Камень сам летит к игроку: его позвал импульс или бросил спутник
@@ -653,7 +667,7 @@ function strike(g, dx, dy, events) {
 // Какая сила внутри, решает жребий в миг поимки. Пока не выпали все восемь, ни одна не повторяется
 function take(g, events, e) {
   finish(g, events);
-  if (!g.bag.length) g.bag = FINDS.filter((k) => k !== g.lastFind);
+  if (!g.bag.length) g.bag = FINDS.filter((k) => k !== g.lastFind && k !== g.twist); // в день малыша или магнита такая же находка ничего не даст
   const key = g.lastFind = g.bag.splice(Math.floor(rand(lotOf(g, 'find')) * g.bag.length), 1)[0];
   g.boon = { key, t: FIND_TIME[key], max: FIND_TIME[key], tick: 0, boss: false };
   if (key === 'ring') g.ring = RING_MOST;
@@ -674,7 +688,7 @@ function luck(g, events) {
     b.t -= STEP; b.tick += STEP;
     if (b.key === 'ring' && b.tick >= RING_BACK && g.ring < RING_MOST) { b.tick = 0; g.ring++; }
     if (b.key === 'shard' && b.tick >= SALVO_GAP) { b.tick = 0; salvo(g); events.push({ type: 'salvo' }); }
-    if (b.t <= 0) { finish(g, events); g.nextFind = g.time + between(g, FIND_GAP[0], FIND_GAP[1]); }
+    if (b.t <= 0) { finish(g, events); g.nextFind = g.time + between(g, FIND_GAP[0], FIND_GAP[1]) * (g.twist === 'finds' ? FIND_OFTEN : 1); }
     return;
   }
   if (g.time < g.nextFind || g.boss || g.things.some(isFind)) return;
@@ -686,7 +700,7 @@ function luck(g, events) {
 function circle(g, e, pace, events) {
   const dx = e.x - g.x, dy = e.y - g.y, d = hypot(dx, dy) || 1, far = d * zoomOf(g.stage), leave = e.age > FIND_STAY;
   if (far < FIND_FAR * 1.6 || e.age) e.age += STEP * pace;
-  if (leave && far > hypot(g.view.w, g.view.h) / 2 + 30) { e.gone = true; g.nextFind = g.time + between(g, FIND_AGAIN[0], FIND_AGAIN[1]); events.push({ type: 'findLost' }); return; }
+  if (leave && far > hypot(g.view.w, g.view.h) / 2 + 30) { e.gone = true; g.nextFind = g.time + between(g, FIND_AGAIN[0], FIND_AGAIN[1]) * (g.twist === 'finds' ? FIND_OFTEN : 1); events.push({ type: 'findLost' }); return; }
   const out = leave ? 1 : far > FIND_FAR * 1.15 ? -1 : 0, turn = leave ? 0 : e.turn, speed = px(g, leave ? FIND_FAST : out ? Math.min(FIND_FAST, FIND_IDLE + (far - FIND_FAR) * 2) : FIND_IDLE), l = hypot(out, turn * 0.6) || 1;
   const x = ((dx / d) * out - (dy / d) * turn * 0.6) / l, y = ((dy / d) * out + (dx / d) * turn * 0.6) / l;
   e.vx += (x * speed - e.vx) * 5 * STEP; e.vy += (y * speed - e.vy) * 5 * STEP;
@@ -744,7 +758,7 @@ function step(g, ix = 0, iy = 0, act = 0) {
   const len = hypot(ix, iy);
   if (len > 1) { ix /= len; iy /= len; }
   if (act === 3) { if (canStrike(g) && len > 0) strike(g, ix, iy, events); ix = iy = 0; }
-  const trait = traitOf(g.stage), top = px(g, SPEED * trait.speed);
+  const trait = traitOf(g.stage), top = px(g, SPEED * trait.speed * (g.twist === 'turbo' ? TURBO : 1));
   g.vx += (ix * top - g.vx) * ACCEL * STEP;
   g.vy += (iy * top - g.vy) * ACCEL * STEP;
   for (const key of ['ram', 'shield', 'slow']) g[key] = Math.max(0, g[key] - STEP);
@@ -870,10 +884,11 @@ function step(g, ix = 0, iy = 0, act = 0) {
       continue;
     }
     g.stones.push({ r: e.r, kind: e.kind, tier: e.tier, variant: e.variant });
-    g.got++; g.total++;
+    const worth = g.twist === 'double' ? 2 : 1; // в день двойных камней каждый идёт за два
+    g.got += worth; g.total++;
     // За камни, которые уже собирали до удара, очков нет: врезаться нарочно невыгодно
     if (!e.used) { g.streak = g.time - g.lastEat < COMBO_GAP ? g.streak + 1 : 1; g.lastEat = g.time; }
-    const twice = g.event?.kind === 'double' ? 2 + level(g, 'hour') : 1, points = e.used ? 0 : Math.round(10 * (g.stage + 1) * twice * comboOf(g));
+    const twice = (g.event?.kind === 'double' ? 2 + level(g, 'hour') : 1) * worth, points = e.used ? 0 : Math.round(10 * (g.stage + 1) * twice * comboOf(g));
     g.score += points;
     if (!e.used) {
       g.dust += twice;
@@ -882,7 +897,7 @@ function step(g, ix = 0, iy = 0, act = 0) {
       if (Math.floor(g.charge / one) > had) events.push({ type: 'charged' });
     }
     events.push({ type: 'eat', x: e.x, y: e.y, thing: e, points, got: g.got, k: Math.min(1, g.got / needOf(g.stage)) });
-    if (g.cracked && ++g.healed >= healNeed(g)) { g.cracked = false; events.push({ type: 'heal' }); }
+    if (g.cracked && (g.healed += worth) >= healNeed(g)) { g.cracked = false; events.push({ type: 'heal' }); }
   }
   if (eaten.length) { const gone = new Set(eaten); g.things = g.things.filter((e) => !gone.has(e)); }
 
@@ -1076,7 +1091,7 @@ function grow(g, events) {
   }
 }
 
-return { STEP, sin, cos, STAGES, SUN, needOf, traitOf, UPGRADES, SKILLS, STAGE_DUST, SHIELD_TIME, PULSE_REACH, SLOW_TIME, HOLE_TIME, HOLE_REACH, BAIT_TIME, comboOf, MOON_ORBIT, MOON_SIZE, skillsIn, chargesOf, chargesReady, canUse, readyPart, slowOf, moonsOf, healNeed, SWELL, SAFE_TIME, EVENTS, TIDE_TIME, DOUBLE_TIME, NOVA_TIME, NOVA_REACH, PARADE, tideTime, paradeSize, STRIKE_NEED, COMET_DUST, GOLD_DUST, LANE_TIME, BOSSES, BOSS_AIM, BOSS_MARK, BOSS_THROW, BOSS_BALL, BOSS_PULL, BOSS_DIZZY, BOSS_DUST, FINDS, FIND_TIME, has, RING_STONE, ringSpots, BUDDY_SIZE, AURA_REACH, FROST_REACH, radiusOf, screenRadius, zoomOf, DAILY, createGame, isDanger, bolideTier, exposed, bulk, strikeNeed, strikesMax, canStrike, strikeable, aim, step };
+return { STEP, sin, cos, STAGES, SUN, needOf, traitOf, UPGRADES, SKILLS, STAGE_DUST, SHIELD_TIME, PULSE_REACH, SLOW_TIME, HOLE_TIME, HOLE_REACH, BAIT_TIME, comboOf, MOON_ORBIT, MOON_SIZE, skillsIn, chargesOf, chargesReady, canUse, readyPart, slowOf, moonsOf, healNeed, SWELL, SAFE_TIME, EVENTS, TIDE_TIME, DOUBLE_TIME, NOVA_TIME, NOVA_REACH, PARADE, tideTime, paradeSize, STRIKE_NEED, COMET_DUST, GOLD_DUST, LANE_TIME, BOSSES, BOSS_AIM, BOSS_MARK, BOSS_THROW, BOSS_BALL, BOSS_PULL, BOSS_DIZZY, BOSS_DUST, FINDS, FIND_TIME, has, RING_STONE, ringSpots, BUDDY_SIZE, AURA_REACH, FROST_REACH, radiusOf, screenRadius, zoomOf, DAILY, TWISTS, TWIST_FROM, twistOn, createGame, isDanger, bolideTier, exposed, bulk, strikeNeed, strikesMax, canStrike, strikeable, aim, step };
 })();
 const $medals = (() => {
 // Ачивки: за что даются и сколько приносят пыли. Счётчики копятся за все партии.
@@ -1252,7 +1267,7 @@ const $replay = (() => {
 const { createGame, step, sin, cos, UPGRADES, skillsIn } = $engine;
 
 // Меняйте номер при любой правке правил в engine.js: старые записи иначе не сойдутся
-const RULES = 19;
+const RULES = 20;
 const ANGLES = 128, POWERS = 7, RUN = 31;
 const MAX_STEPS = 60 * 60 * 60; // час игры
 const VIEW = { minW: 216, minH: 350, max: 2600, changes: 40 };
@@ -1358,7 +1373,7 @@ return { API, ask, newToken };
 })();
 const $i18n = (() => {
 // Номер версии в углу меню. Должен совпадать с package.json, за этим следит тест
-const VERSION = '0.27';
+const VERSION = '0.28';
 const TEXT = {
   ru: {
     title: 'КОСМОКОМ', tagline: 'ИЗ КАМЕШКА В ГАЛАКТИКУ', play: 'ИГРАТЬ', resume: 'ПРОДОЛЖИТЬ',
@@ -1427,6 +1442,8 @@ const TEXT = {
     learnPlay: 'НАЧАТЬ ИГРАТЬ', learnShop: 'СТАНЬ СИЛЬНЕЕ!', learnGift: 'ДАРИМ {0} ПЫЛИ!', learnShopMore: 'ЗА КАМНИ И ЭТАПЫ ТЫ ПОЛУЧАЕШЬ ПЫЛЬ. ТРАТЬ ЕЁ ЗДЕСЬ',
     learnNode: 'НАЖМИ НА КРУЖОК', learnNodeMore: 'КАЖДЫЙ КРУЖОК - УЛУЧШЕНИЕ. НАЧНИ С ПРИТЯЖЕНИЯ', learnBuy: 'ТЕПЕРЬ ОТКРОЙ', learnBuyMore: 'ЗДЕСЬ НАПИСАНО, ЧТО ОНО ДАЁТ И СКОЛЬКО СТОИТ. УЛУЧШЕНИЕ ОСТАНЕТСЯ НАВСЕГДА',
     learnGo: 'ГОТОВО! ЛЕТИ', learnGoMore: 'КАМНИ ТЕПЕРЬ САМИ ТЯНУТСЯ К ТЕБЕ. НАКОПИШЬ ЕЩЁ ПЫЛИ - ОТКРОЕШЬ СЛЕДУЮЩИЙ КРУЖОК',
+    twistNone: 'БЕЗ УСЛОВИЙ', twistNoneMore: 'ОБЫЧНЫЙ КОСМОС', dailyNext: 'ЧЕРЕЗ {0} Ч {1} М: {2}',
+    twists: { dash: ['ДЕНЬ РЫВКА', 'ТРИ БЫСТРЫХ РЫВКА ПОДРЯД'], finds: ['ДЕНЬ НАХОДОК', 'НАХОДКИ ЛЕТЯТ ВДВОЕ ЧАЩЕ'], double: ['ДВОЙНЫЕ КАМНИ', 'КАЖДЫЙ КАМЕНЬ ЗА ДВА'], bosses: ['ДЕНЬ БОССОВ', 'ОНИ ПРИДУТ СРАЗУ И ЧАЩЕ'], magnet: ['ДЕНЬ МАГНИТА', 'КАМНИ ЛЕТЯТ К ТЕБЕ САМИ'], turbo: ['ТУРБО', 'ВСЁ БЫСТРЕЕ, И ТЫ ТОЖЕ'], moons: ['ТРИ СПУТНИКА', 'ОНИ СОБИРАЮТ КАМНИ'], storm: ['КОСМИЧЕСКИЙ ШТОРМ', 'СОБЫТИЯ ОДНО ЗА ДРУГИМ'], tiny: ['ДЕНЬ МАЛЫША', 'ТЫ МЕНЬШЕ, ПОПАСТЬ ТРУДНЕЕ'], hole: ['ЧЁРНАЯ ДЫРА', 'ТЯНЕТ КАМНИ, ЛОМАЕТ ПЛАНЕТЫ'] },
     daily: 'ПАРТИЯ ДНЯ', dailyNew: 'НОВАЯ!', dailyRule: 'ОДИН КОСМОС НА ВСЕХ, БЕЗ УЛУЧШЕНИЙ', dailyLeft: 'НОВАЯ ЧЕРЕЗ {0} Ч {1} МИН', dailyBest: 'ТВОЙ ЛУЧШИЙ СЕГОДНЯ {0}', dailyNet: 'ДЛЯ ПАРТИИ ДНЯ НУЖЕН ИНТЕРНЕТ',
     scores: 'РЕКОРДЫ', place: 'МЕСТО {0}', today: 'СЕГОДНЯ', always: 'ЗА ВСЁ ВРЕМЯ', loading: 'ЗАГРУЖАЮ...', offline: 'НЕТ СВЯЗИ С ТАБЛИЦЕЙ', nobody: 'ПОКА НИКОГО. БУДЬ ПЕРВЫМ!',
     name: 'ИМЯ: {0}', nameAsk: 'Как вас назвать в таблице?', nameNote: 'Имя увидят все. От 2 до 14 букв или цифр.', nameOk: 'Сохранить', nameNo: 'Отмена', nameBad: 'Такое имя не подойдёт, попробуйте другое', nameNet: 'Нет связи, попробуйте позже',
@@ -1501,6 +1518,8 @@ const TEXT = {
     learnPlay: 'START PLAYING', learnShop: 'GET STRONGER!', learnGift: 'A GIFT: {0} DUST!', learnShopMore: 'ROCKS AND STAGES GIVE YOU DUST. SPEND IT HERE',
     learnNode: 'TAP THE CIRCLE', learnNodeMore: 'EVERY CIRCLE IS AN UPGRADE. START WITH THE PULL', learnBuy: 'NOW UNLOCK IT', learnBuyMore: 'HERE IS WHAT IT DOES AND WHAT IT COSTS. AN UPGRADE STAYS FOREVER',
     learnGo: 'DONE! FLY', learnGoMore: 'ROCKS NOW DRIFT TOWARDS YOU. SAVE MORE DUST TO UNLOCK THE NEXT CIRCLE',
+    twistNone: 'NO TWIST', twistNoneMore: 'ORDINARY SPACE', dailyNext: 'IN {0} H {1} M: {2}',
+    twists: { dash: ['DASH DAY', 'THREE FAST DASHES IN A ROW'], finds: ['FIND DAY', 'FINDS COME TWICE AS OFTEN'], double: ['DOUBLE ROCKS', 'EVERY ROCK COUNTS AS TWO'], bosses: ['BOSS DAY', 'THEY COME EARLY AND OFTEN'], magnet: ['MAGNET DAY', 'ROCKS FLY TO YOU'], turbo: ['TURBO', 'ALL IS FASTER, YOU TOO'], moons: ['THREE MOONS', 'THEY COLLECT ROCKS'], storm: ['SPACE STORM', 'EVENTS ONE AFTER ANOTHER'], tiny: ['TINY DAY', 'SMALLER AND HARDER TO HIT'], hole: ['BLACK HOLE', 'PULLS ROCKS, BREAKS PLANETS'] },
     daily: 'DAILY RUN', dailyNew: 'NEW!', dailyRule: 'ONE SPACE FOR ALL, NO UPGRADES', dailyLeft: 'NEXT ONE IN {0} H {1} MIN', dailyBest: 'YOUR BEST TODAY {0}', dailyNet: 'THE DAILY RUN NEEDS INTERNET',
     scores: 'SCORES', place: 'PLACE {0}', today: 'TODAY', always: 'ALL TIME', loading: 'LOADING...', offline: 'NO CONNECTION TO SCORES', nobody: 'NOBODY YET. BE THE FIRST!',
     name: 'NAME: {0}', nameAsk: 'What should we call you?', nameNote: 'Everyone will see it. 2 to 14 letters or digits.', nameOk: 'Save', nameNo: 'Cancel', nameBad: 'This name will not work, try another', nameNet: 'No connection, try again later',
@@ -2537,7 +2556,7 @@ const giftFor = (meta) => Math.max(0, FIRST_PRICE - meta.dust);
 return { FIRST, lessonOf, giftFor };
 })();
 const $main = (() => {
-const { FIND_TIME, has, ringSpots, RING_STONE, BUDDY_SIZE, AURA_REACH, FROST_REACH, STAGES, SUN, SKILLS, exposed, BOSS_AIM, BOSS_THROW, BOSS_BALL, BOSS_MARK, BOSS_PULL, needOf, radiusOf, bolideTier, COMET_DUST, GOLD_DUST, LANE_TIME, NOVA_TIME, NOVA_REACH, HOLE_TIME, HOLE_REACH, BAIT_TIME, comboOf, tideTime, DOUBLE_TIME, strikeNeed, strikesMax, canStrike, strikeable, STEP, canUse, readyPart, chargesOf, chargesReady, SHIELD_TIME, SLOW_TIME, MOON_ORBIT, MOON_SIZE, moonsOf, healNeed, createGame, step, isDanger, bulk, zoomOf } = $engine;
+const { DAILY, twistOn, FIND_TIME, has, ringSpots, RING_STONE, BUDDY_SIZE, AURA_REACH, FROST_REACH, STAGES, SUN, SKILLS, exposed, BOSS_AIM, BOSS_THROW, BOSS_BALL, BOSS_MARK, BOSS_PULL, needOf, radiusOf, bolideTier, COMET_DUST, GOLD_DUST, LANE_TIME, NOVA_TIME, NOVA_REACH, HOLE_TIME, HOLE_REACH, BAIT_TIME, comboOf, tideTime, DOUBLE_TIME, strikeNeed, strikesMax, canStrike, strikeable, STEP, canUse, readyPart, chargesOf, chargesReady, SHIELD_TIME, SLOW_TIME, MOON_ORBIT, MOON_SIZE, moonsOf, healNeed, createGame, step, isDanger, bulk, zoomOf } = $engine;
 const { RULES, VIEW, encode, decode, newTape, tapeStep, pack } = $replay;
 const { packSave, mergeSave, carry } = $save;
 const { MEDALS, award, watcher } = $medals;
@@ -2680,7 +2699,7 @@ async function start() {
 // Партия дня: мир у всех один, улучшений нет. Без сервера её не начать, мир выдаёт он
 async function startDaily() {
   if (holding) return;
-  if (!passFresh()) {
+  if (!TEST && !passFresh()) {
     const from = screen;
     holding = true; toast = { text: T.wait, until: now + 6000 };
     await Promise.race([takePass(), new Promise((ok) => setTimeout(ok, 6000))]);
@@ -2688,11 +2707,13 @@ async function startDaily() {
     if (screen !== from) return;
     if (!passFresh()) { toast = { text: T.dailyNet, until: now + 3000 }; return; }
   }
-  runDay = pass.day;
-  begin(pass.seed, {}, viewNow());
-  tape.pass = pass.pass; sent = false; sending = ''; result = null;
+  // В пробе каждая партия дня - следующий день со своим условием. Мир свой, поэтому в таблицу она не идёт
+  runDay = TEST ? streakDay() : pass.day;
+  begin(TEST ? DAILY + runDay + '-проба' : pass.seed, {}, viewNow());
+  tape.pass = TEST ? '' : pass.pass; sent = TEST; sending = ''; result = null;
   clearFx();
-  banner = { text: T.daily, color: C.gold, until: now + 1800, big: true };
+  const [name, what] = game.twist ? T.twists[game.twist] : [T.daily];
+  banner = { text: name, color: C.gold, until: now + 1800, big: true, next: what && { text: what, color: C.text, next: game.skills.length ? { text: hintOf(game.skills[0], 0), color: C.cyan } : null } };
 }
 function begin(seed, up, view) {
   game = createGame({ seed, view, up }); tape = newTape(seed, view, up);
@@ -3011,7 +3032,7 @@ function keepRecord() {
   saveMeta();
 }
 // Серия дней. В пробе (#test) каждая партия дня считается следующим днём, чтобы не ждать месяц
-const streakDay = () => (TEST && meta.streak ? nextDay(meta.streak.day) : today());
+const streakDay = () => (TEST ? nextDay(meta.streak?.day ?? today()) : today());
 let counted = null;
 function countDay() {
   if (counted === game) return;
@@ -3634,7 +3655,7 @@ function drawMenu() {
     // Сегодня ещё не играл - кнопка зовёт, играл - показывает свой счёт
     const run = runNow(meta.streak, streakDay()), save = run > 0 && atRisk(meta.streak, streakDay()), mine = !TEST && dayBest(today()), side = mine ? String(mine) : save ? T.streakSave : T.dailyNew;
     button(CX - 104, y + 176, 208, 23, '', () => openScores('daily'), { color: '#6b4a12' });
-    icon('daily', CX - 97, y + 183);
+    icon(TWIST_ICON[twistOn(streakDay())] ?? 'daily', CX - 97, y + 183, 1, C.gold);
     text(T.daily, CX - 83, y + 184, C.gold);
     if (run) { const at = CX - 77 + textWidth(T.daily); icon('fire', at, y + 183); text(String(run), at + 12, y + 184, '#ffffff'); }
     text(side, CX + 98, y + 184, mine ? '#ffffff' : Math.sin(now / 260) > -0.3 || reduced ? (save ? '#ff8a7a' : C.green) : C.gold, { align: 'right' });
@@ -3941,7 +3962,7 @@ function drawHow() {
 const LINK = location.protocol === 'https:' || location.hostname.startsWith('xn--') ? (location.origin + location.pathname).replace('xn--e1ajghbqdgc4g.xn--p1ai', 'космотесты.рф').replace(/(index\.html)?$/, '') : '';
 function shareText() {
   const name = nameOf(game.stage), done = Math.min(STAGES, game.stage + 1);
-  const title = runDay ? `${T.daily} ${runDay.slice(8)}.${runDay.slice(5, 7)}` : T.shareTitle;
+  const title = runDay ? `${T.daily} ${runDay.slice(8)}.${runDay.slice(5, 7)}${game.twist ? ', ' + T.twists[game.twist][0].toLowerCase() : ''}` : T.shareTitle;
   return `☄️ ${title}: ${name[0] + name.slice(1).toLowerCase()} ${'🟩'.repeat(done)}${'⬛'.repeat(STAGES - done)}\n⭐ ${game.score} · ⏱ ${clock(game.time)}${LINK && '\n' + LINK}`;
 }
 async function share() {
@@ -4043,6 +4064,15 @@ async function loadScores() {
 }
 function openScores(key) { keepRecord(); sendRun(); tab = key; screen = 'scores'; clearFx(); loadScores(); if (key === 'daily') takePass(); }
 
+// Условие дня крупно: ради него и заходят
+const TWIST_ICON = { dash: 'dash', finds: 'gift', double: 'twin', bosses: 'strike', magnet: 'magnet', turbo: 'charge', moons: 'moon', storm: 'often', tiny: 'tiny', hole: 'hole' };
+function drawTwist(y) {
+  const key = twistOn(streakDay()), [name, what] = key ? T.twists[key] : [T.twistNone, T.twistNoneMore];
+  frame(CX - 104, y, 208, 32, '#4a3410', C.gold);
+  if (key) { icon(TWIST_ICON[key], CX - 98, y + 7, 2, C.gold); }
+  const mid = key ? CX + 12 : CX;
+  text(name, mid, y + 6, '#ffffff', { align: 'center' }); text(what, mid, y + 19, C.gold, { align: 'center' });
+}
 // Дорожка серии: сыгранные дни зелёные, сегодняшний мигает, под ним награда
 function drawDays(y) {
   const day = streakDay(), run = runNow(meta.streak, day), done = playedOn(meta.streak, day), next = run + 1, first = Math.max(1, next - 4);
@@ -4062,11 +4092,13 @@ function drawScores() {
   text(daily ? T.daily : T.scores, CX, y + 2, C.gold, { align: 'center', scale: 2 });
   if (daily) {
     const left = Math.max(1, Math.ceil((86400e3 - ((Date.now() + 3 * 3600e3) % 86400e3)) / 60e3));
-    text(T.dailyRule, CX, y + 23, C.text, { align: 'center' });
-    text(t('dailyLeft', Math.floor(left / 60), left % 60), CX, y + 35, C.cyan, { align: 'center' });
+    drawTwist(y + 21);
+    text(T.dailyRule, CX, y + 58, C.dim, { align: 'center' });
+    const next = twistOn(nextDay(streakDay()));
+    text(next ? t('dailyNext', Math.floor(left / 60), left % 60, T.twists[next][0]) : t('dailyLeft', Math.floor(left / 60), left % 60), CX, y + 70, C.cyan, { align: 'center' });
   } else [['day', T.today], ['all', T.always]].forEach(([key, label], i) => button(CX - 104 + i * 106, y + 24, 102, 19, label, () => { tab = key; loadScores(); }, { color: tab === key ? '#1c5f86' : C.panel, ink: tab === key ? '#ffffff' : C.dim }));
-  if (daily) drawDays(y + 47);
-  const top = y + (daily ? 89 : 50), room = Math.floor((foot - 6 - top) / rowH), rows = list.rows ?? [];
+  if (daily) drawDays(y + 83);
+  const top = y + (daily ? 126 : 50), room = Math.floor((foot - 6 - top) / rowH), rows = list.rows ?? [];
   if (!rows.length) text(list.error ? T.offline : list.rows ? T.nobody : T.loading, CX, top + 40, C.dim, { align: 'center' });
   // Свою строку показываем всегда: если она ниже видимых, ставим её последней
   const mine = list.me && !rows.slice(0, room).some((r) => r.me), shownRows = rows.slice(0, mine ? room - 1 : room).map((r, i) => ({ ...r, place: i + 1 }));
