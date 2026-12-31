@@ -1286,10 +1286,10 @@ return { API, ask, newToken };
 })();
 const $i18n = (() => {
 // Номер версии в углу меню. Должен совпадать с package.json, за этим следит тест
-const VERSION = '0.23';
+const VERSION = '0.25';
 const TEXT = {
   ru: {
-    title: 'КОСМОКОМ', tagline: 'ИЗ КАМЕШКА В ГАЛАКТИКУ', play: 'ИГРАТЬ', again: 'ЕЩЁ РАЗ', resume: 'ПРОДОЛЖИТЬ',
+    title: 'КОСМОКОМ', tagline: 'ИЗ КАМЕШКА В ГАЛАКТИКУ', play: 'ИГРАТЬ', resume: 'ПРОДОЛЖИТЬ',
     best: 'РЕКОРД {0}', far: 'ДОРОС ДО: {0}', soundOn: 'ЗВУКИ: ДА', soundOff: 'ЗВУКИ: НЕТ', musicOn: 'МУЗЫКА: ДА', musicOff: 'МУЗЫКА: НЕТ', credit: 'SECTION7 · MIST CITY', license: 'МУЗЫКА: CC BY 4.0, ИЗМЕНЕНА', paused: 'ПАУЗА',
     stage: 'ЭТАП {0}', grown: 'ТЕПЕРЬ ТЫ — {0}!',
     hintTouch: 'ВЕДИ ПАЛЬЦЕМ, КУДА ЛЕТЕТЬ', hintMouse: 'ЛЕТИ ЗА МЫШЬЮ', hintEat: 'СОБИРАЙ МЕЛКИЕ КАМНИ',
@@ -1348,6 +1348,9 @@ const TEXT = {
       hole: ['ЧЁРНАЯ ДЫРА', 'СПОСОБНОСТЬ: СТЯГИВАЕТ КАМНИ И ОТДАЁТ ИХ ТЕБЕ', 'ЗАТЯГИВАЕТ И ЛОМАЕТ ДАЖЕ КРАСНЫХ'], bait: ['ПРИМАНКА', 'СПОСОБНОСТЬ: КРАСНЫЕ ЛЕТЯТ К НЕЙ, А НЕ К ТЕБЕ', 'ДЕРЖИТСЯ ДОЛЬШЕ, А В КОНЦЕ ВЗРЫВАЕТСЯ'],
       flood: ['ВЫСОКИЙ ПРИЛИВ', 'ПРИЛИВ ДЛИТСЯ ДОЛЬШЕ'], march: ['БОЛЬШОЙ ПАРАД', 'В ПАРАДЕ СЕМЬ ПЛАНЕТ ВМЕСТО ЧЕТЫРЁХ'], burst: ['ЩЕДРАЯ СВЕРХНОВАЯ', 'ПОСЛЕ ВЗРЫВА ОСТАЁТСЯ ВДВОЕ БОЛЬШЕ КАМНЕЙ'], hour: ['ЗОЛОТОЙ ЧАС', 'В ЗВЁЗДНЫЙ ЧАС ПЫЛЬ И ОЧКИ ВТРОЙНЕ'],
     },
+    learnPlay: 'НАЧАТЬ ИГРАТЬ', learnShop: 'СТАНЬ СИЛЬНЕЕ!', learnGift: 'ДАРИМ {0} ПЫЛИ!', learnShopMore: 'ЗА КАМНИ И ЭТАПЫ ТЫ ПОЛУЧАЕШЬ ПЫЛЬ. ТРАТЬ ЕЁ ЗДЕСЬ',
+    learnNode: 'НАЖМИ НА КРУЖОК', learnNodeMore: 'КАЖДЫЙ КРУЖОК - УЛУЧШЕНИЕ. НАЧНИ С ПРИТЯЖЕНИЯ', learnBuy: 'ТЕПЕРЬ ОТКРОЙ', learnBuyMore: 'ЗДЕСЬ НАПИСАНО, ЧТО ОНО ДАЁТ И СКОЛЬКО СТОИТ. УЛУЧШЕНИЕ ОСТАНЕТСЯ НАВСЕГДА',
+    learnGo: 'ГОТОВО! ЛЕТИ', learnGoMore: 'КАМНИ ТЕПЕРЬ САМИ ТЯНУТСЯ К ТЕБЕ. НАКОПИШЬ ЕЩЁ ПЫЛИ - ОТКРОЕШЬ СЛЕДУЮЩИЙ КРУЖОК',
     daily: 'ПАРТИЯ ДНЯ', dailyNew: 'НОВАЯ!', dailyRule: 'ОДИН КОСМОС НА ВСЕХ, БЕЗ УЛУЧШЕНИЙ', dailyLeft: 'НОВАЯ ЧЕРЕЗ {0} Ч {1} МИН', dailyBest: 'ТВОЙ ЛУЧШИЙ СЕГОДНЯ {0}', dailyNet: 'ДЛЯ ПАРТИИ ДНЯ НУЖЕН ИНТЕРНЕТ',
     scores: 'РЕКОРДЫ', place: 'МЕСТО {0}', today: 'СЕГОДНЯ', always: 'ЗА ВСЁ ВРЕМЯ', loading: 'ЗАГРУЖАЮ...', offline: 'НЕТ СВЯЗИ С ТАБЛИЦЕЙ', nobody: 'ПОКА НИКОГО. БУДЬ ПЕРВЫМ!',
     name: 'ИМЯ: {0}', nameAsk: 'Как вас назвать в таблице?', nameNote: 'Имя увидят все. От 2 до 14 букв или цифр.', nameOk: 'Сохранить', nameNo: 'Отмена', nameBad: 'Такое имя не подойдёт, попробуйте другое', nameNet: 'Нет связи, попробуйте позже',
@@ -1358,7 +1361,7 @@ const TEXT = {
     shareTitle: 'Космоком',
   },
   en: {
-    title: 'ROCKBALL', tagline: 'FROM A PEBBLE TO A GALAXY', play: 'PLAY', again: 'PLAY AGAIN', resume: 'CONTINUE',
+    title: 'ROCKBALL', tagline: 'FROM A PEBBLE TO A GALAXY', play: 'PLAY', resume: 'CONTINUE',
     best: 'BEST {0}', far: 'BIGGEST: {0}', soundOn: 'SOUNDS: ON', soundOff: 'SOUNDS: OFF', musicOn: 'MUSIC: ON', musicOff: 'MUSIC: OFF', credit: 'SECTION7 · MIST CITY', license: 'MUSIC: CC BY 4.0, MODIFIED', paused: 'PAUSED',
     stage: 'STAGE {0}', grown: 'YOU ARE NOW: {0}!',
     hintTouch: 'DRAG TO FLY', hintMouse: 'FLY AFTER THE MOUSE', hintEat: 'COLLECT SMALLER ROCKS',
@@ -1415,6 +1418,9 @@ const TEXT = {
       hole: ['BLACK HOLE', 'ABILITY: GATHERS ROCKS AND GIVES THEM TO YOU', 'SWALLOWS AND BREAKS EVEN RED ONES'], bait: ['DECOY', 'ABILITY: RED ONES CHASE IT INSTEAD OF YOU', 'LASTS LONGER AND EXPLODES AT THE END'],
       flood: ['SPRING TIDE', 'HIGH TIDE LASTS LONGER'], march: ['GRAND PARADE', 'SEVEN PLANETS IN A PARADE INSTEAD OF FOUR'], burst: ['RICH SUPERNOVA', 'TWICE AS MANY ROCKS AFTER THE BLAST'], hour: ['GOLDEN HOUR', 'TRIPLE DUST AND SCORE IN A STAR HOUR'],
     },
+    learnPlay: 'START PLAYING', learnShop: 'GET STRONGER!', learnGift: 'A GIFT: {0} DUST!', learnShopMore: 'ROCKS AND STAGES GIVE YOU DUST. SPEND IT HERE',
+    learnNode: 'TAP THE CIRCLE', learnNodeMore: 'EVERY CIRCLE IS AN UPGRADE. START WITH THE PULL', learnBuy: 'NOW UNLOCK IT', learnBuyMore: 'HERE IS WHAT IT DOES AND WHAT IT COSTS. AN UPGRADE STAYS FOREVER',
+    learnGo: 'DONE! FLY', learnGoMore: 'ROCKS NOW DRIFT TOWARDS YOU. SAVE MORE DUST TO UNLOCK THE NEXT CIRCLE',
     daily: 'DAILY RUN', dailyNew: 'NEW!', dailyRule: 'ONE SPACE FOR ALL, NO UPGRADES', dailyLeft: 'NEXT ONE IN {0} H {1} MIN', dailyBest: 'YOUR BEST TODAY {0}', dailyNet: 'THE DAILY RUN NEEDS INTERNET',
     scores: 'SCORES', place: 'PLACE {0}', today: 'TODAY', always: 'ALL TIME', loading: 'LOADING...', offline: 'NO CONNECTION TO SCORES', nobody: 'NOBODY YET. BE THE FIRST!',
     name: 'NAME: {0}', nameAsk: 'What should we call you?', nameNote: 'Everyone will see it. 2 to 14 letters or digits.', nameOk: 'Save', nameNo: 'Cancel', nameBad: 'This name will not work, try another', nameNet: 'No connection, try again later',
@@ -1761,6 +1767,14 @@ const SURFACE = [
 const BLACK_HOLE = 13, GALAXY = 14;
 const FORM = 20;           // с этого номера идут формы после галактики
 const FOE_GALAXY = 18;     // приглушённая галактика для опасных тел, чтобы не рябило
+// Опасное тело после галактики: рисунок свой, а краски приглушены до четырёх ступеней одного
+// тёмного тона. Так этапы различаются, но на экране спокойно, а еда и свои остаются ярче
+const DIM = [[[30, 23, 40], [162, 140, 170]], [[20, 28, 48], [132, 150, 182]], [[40, 22, 34], [176, 138, 146]], [[18, 34, 38], [130, 162, 158]], [[38, 30, 24], [176, 156, 130]]];
+const DIMS = DIM.length;
+function dimmed(color, tone) {
+  const lum = (color[0] * 0.3 + color[1] * 0.59 + color[2] * 0.11) / 255, k = lum < 0.2 ? 0 : lum < 0.45 ? 0.32 : lum < 0.75 ? 0.6 : 1, [low, high] = DIM[tone % DIMS];
+  return low.map((v, i) => Math.round(v + (high[i] - v) * k));
+}
 // Чёрная дыра: тьма в середине и раскалённый вращающийся диск вокруг
 function holeColor(px, py, r, turn) {
   const q = Math.hypot(px, py) / r, a = Math.atan2(py, px);
@@ -1786,9 +1800,9 @@ const BAYER = [[0, 2], [3, 1]];
 const FRAMES = 32;
 const cache = new Map();
 
-function planet(lv, r, frame = 0) {
+function planet(lv, r, frame = 0, dim = -1) {
   frame = ((Math.floor(frame) % FRAMES) + FRAMES) % FRAMES;
-  const key = lv * 100000 + r * 100 + frame;
+  const key = (lv * 10 + dim + 1) * 100000 + r * 100 + frame;
   let img = cache.get(key);
   if (img) return img;
   const ring = lv === 8, half = ring ? Math.ceil(r * 1.55) : r + 1, size = half * 2;
@@ -1814,7 +1828,8 @@ function planet(lv, r, frame = 0) {
     const nx = px / r, ny = py / r, nz = Math.sqrt(Math.max(0, 1 - nx * nx - ny * ny));
     let u = Math.atan2(nx, nz) / TAU + spin; u -= Math.floor(u);
     const turn = spin * TAU;
-    const color = rgb(lv >= FORM ? FORMS[lv - FORM].paint(px / r, py / r, d / r, Math.atan2(py, px), turn) : lv === BLACK_HOLE ? holeColor(px, py, r, turn) : lv >= GALAXY ? galaxyColor(px, py, r, turn, lv - GALAXY) : SURFACE[lv](u, ny));
+    let color = rgb(lv >= FORM ? FORMS[lv - FORM].paint(px / r, py / r, d / r, Math.atan2(py, px), turn) : lv === BLACK_HOLE ? holeColor(px, py, r, turn) : lv >= GALAXY ? galaxyColor(px, py, r, turn, lv - GALAXY) : SURFACE[lv](u, ny));
+    if (dim >= 0) color = dimmed(color, dim);
     let k = 1;
     if (lv < 10) {
       const light = nx * LIGHT[0] + ny * LIGHT[1] + nz * LIGHT[2] + (BAYER[y % 2][x % 2] - 1.5) * 0.045;
@@ -1842,7 +1857,7 @@ function silhouette(r, color) {
   return img;
 }
 
-return { FORM, FOE_GALAXY, MAIN_COLOR, FRAMES, planet, silhouette };
+return { FORM, FOE_GALAXY, DIMS, dimmed, MAIN_COLOR, FRAMES, planet, silhouette };
 })();
 const $rocks = (() => {
 // Неровные вращающиеся камни. Форма и пятна зависят от номера варианта.
@@ -2287,6 +2302,23 @@ function makeMusic(ac, out = ac.destination, name = 'pixel', base = '') {
 
 return { TRACKS, FIGHT, CREDIT, fileOf, lengthOf, nextBar, moodOf, makeMusic };
 })();
+const $learn = (() => {
+// Обучение новичка: старт, потом поражение, меню, древо и первая покупка.
+// Шаг не хранится, а каждый раз выводится из сохранения, поэтому после перезагрузки обучение продолжится с того же места.
+const { UPGRADES } = $engine;
+
+const FIRST = 'p1', FIRST_UP = 'pull', FIRST_PRICE = UPGRADES[FIRST_UP][0];
+// Купил хоть что-то - обучение закончено навсегда. tapped - в древе уже нажали на кружок
+function lessonOf(meta, screen, tapped) {
+  if (Object.keys(meta.up).length) return '';
+  if (!(meta.stat.runs > 0)) return screen === 'menu' ? 'play' : '';
+  return screen === 'end' ? 'end' : screen === 'menu' ? 'shop' : screen === 'shop' ? (tapped ? 'buy' : 'node') : '';
+}
+// Сколько подарить, чтобы первой покупке ничто не мешало
+const giftFor = (meta) => Math.max(0, FIRST_PRICE - meta.dust);
+
+return { FIRST, lessonOf, giftFor };
+})();
 const $main = (() => {
 const { FIND_TIME, has, ringSpots, RING_STONE, BUDDY_SIZE, AURA_REACH, FROST_REACH, STAGES, SUN, SKILLS, exposed, BOSS_AIM, BOSS_THROW, BOSS_BALL, BOSS_MARK, BOSS_PULL, needOf, radiusOf, bolideTier, COMET_DUST, GOLD_DUST, LANE_TIME, NOVA_TIME, NOVA_REACH, HOLE_TIME, HOLE_REACH, BAIT_TIME, comboOf, tideTime, DOUBLE_TIME, strikeNeed, strikesMax, canStrike, strikeable, STEP, canUse, readyPart, chargesOf, chargesReady, SHIELD_TIME, SLOW_TIME, MOON_ORBIT, MOON_SIZE, moonsOf, healNeed, createGame, step, isDanger, bulk, zoomOf } = $engine;
 const { RULES, VIEW, encode, decode, newTape, tapeStep, pack } = $replay;
@@ -2295,9 +2327,10 @@ const { MEDALS, award, watcher } = $medals;
 const { API, ask, newToken } = $net;
 const { TEXT, VERSION } = $i18n;
 const { drawText, textWidth, wrapText } = $font;
-const { planet, silhouette, FRAMES, FOE_GALAXY, FORM } = $planets;
+const { planet, silhouette, FRAMES, FOE_GALAXY, DIMS, FORM } = $planets;
 const { FORMS } = $forms;
 const { FOOD_FROM, food } = $food;
+const { FIRST, giftFor, lessonOf } = $learn;
 const { rock, ROCK_COLOR, GOLD_ROCK } = $rocks;
 const { bossFace, BOSS_TINT, EYES } = $bosses;
 const { NODES, BRANCH, SPAN, nodeOf, maxOf, isOpen, isNear, placeOf, radiusOfNode, drawTree, drawIcon } = $tree;
@@ -2329,14 +2362,16 @@ const foodLook = (stage, variant) => (stage < SUN ? null : stage < 10 ? [1, 3, 4
 // ---------- сохранения ----------
 
 // Проба на своём компьютере: по адресу с #test много пыли и отдельное сохранение
-const TEST = location.hash.startsWith('#test') && location.hostname === 'localhost', SAVE = TEST ? 'kom-find-test.' : 'kom-find.', JUMP = TEST ? Number(location.hash.match(/^#test-(\d+)$/)?.[1] ?? 0) : 0;
+const LOCAL = location.hostname === 'localhost', NEW = LOCAL && location.hash.startsWith('#new'); // #new: каждый раз как первый запуск
+const TEST = LOCAL && location.hash.startsWith('#test'), SAVE = NEW ? 'kom-find-new.' : TEST ? 'kom-find-test.' : 'kom-find.', JUMP = TEST ? Number(location.hash.match(/^#test-(\d+)$/)?.[1] ?? 0) : 0;
 const store = {
   get(key, fallback) { try { return JSON.parse(localStorage.getItem(SAVE + key)) ?? fallback; } catch { return fallback; } },
   set(key, value) { try { localStorage.setItem(SAVE + key, JSON.stringify(value)); } catch { /* приватный режим */ } },
 };
+if (NEW) for (const key of Object.keys(localStorage)) if (key.startsWith(SAVE)) localStorage.removeItem(key);
 // При первом входе берём из версий до 0.18 (kom.meta) только язык, звук и имя. Само старое сохранение не меняется
 let before = null;
-if (!TEST && !store.get('meta')) try { before = JSON.parse(localStorage.getItem('kom.meta')); } catch { /* там пусто или мусор */ }
+if (!TEST && !NEW && !store.get('meta')) try { before = JSON.parse(localStorage.getItem('kom.meta')); } catch { /* там пусто или мусор */ }
 const meta = Object.assign({
   lang: (navigator.language || 'en').toLowerCase().startsWith('ru') ? 'ru' : 'en', mute: false, best: 0, far: 0, dust: TEST ? 180000 : 0, up: {}, skill: '', skill2: '', seenSkills: {}, seenRed: false, seenNew: false,
   token: '', name: '', sent: null, stat: {}, medals: [],
@@ -2440,9 +2475,45 @@ async function startDaily() {
 function begin(seed, up, view) {
   game = createGame({ seed, view, up }); tape = newTape(seed, view, up);
   zoom = zoomOf(game.stage); big = 1; want = [false, false]; aimed = null; noted = watcher(meta.stat); banked = 0; cam = { x: 0, y: 0 }; drift = { x: 0, y: 0 }; acc = 0; shown = 0; moved = 0; paused = false; endAt = 0; record = false; mouse = null;
-  screen = 'play';
+  screen = 'play'; praise = false; gifted = 0;
 }
-function toMenu() { keepRecord(); sendRun(); screen = 'menu'; paused = false; clearFx(); freshen(); }
+function toMenu() { keepRecord(); sendRun(); screen = 'menu'; paused = false; tapped = praise = false; clearFx(); freshen(); }
+
+// ---------- обучение ----------
+
+// tapped - в древе уже нажали на кружок, praise - только что купили первое улучшение, gifted - сколько пыли подарили
+let tapped = false, praise = false, gifted = 0;
+const lesson = () => (TEST ? '' : lessonOf(meta, screen, tapped));
+function arrow(x, tip, up) {
+  const d = up ? 1 : -1;
+  for (const [grow, color] of [[2, C.black], [0, C.gold]]) {
+    for (let i = -grow; i < 13 + grow; i++) { const w = Math.min(i, 12) + 1 + grow; rect(x - w, tip + d * i - (up ? 0 : 1), w * 2, 2, color); } // ряды внахлёст, чтобы не было щелей
+    rect(x - 5 - grow, up ? tip + 13 - grow : tip - 26 - grow, 10 + grow * 2, 13 + grow * 2, color);
+  }
+  rect(x - 3, up ? tip + 8 : tip - 24, 2, 16, '#fff6b8');
+}
+// Показывает на target. hole - что остаётся светлым, up - стрелка снизу смотрит вверх, over - подпись над светлым местом.
+// soft - без затемнения, остальные кнопки работают
+function teach(target, title, more = '', { hole = target, up = true, over = !up, soft = false, round = false } = {}) {
+  const wave = reduced ? 0 : Math.round(2 + 2 * Math.sin(now / 170)), cx = Math.round(target.x + target.w / 2), at = up ? target.y + target.h + 5 + wave : target.y - 6 - wave;
+  if (!soft) {
+    const { x, y, w, h } = hole, R = w / 2;
+    ctx.globalAlpha = 0.78;
+    rect(-20, -20, VW + 40, y + 20, C.black); rect(-20, y + h, VW + 40, VH - y - h + 20, C.black);
+    for (let j = 0; j < h; j++) { const cut = round ? Math.round(R - Math.sqrt(Math.max(0, R * R - (j + 0.5 - R) ** 2))) : 0; rect(-20, y + j, x + cut + 20, 1, C.black); rect(x + w - cut, y + j, VW - x - w + cut + 20, 1, C.black); }
+    ctx.globalAlpha = 1;
+    hot = [target]; target.primary = true;
+  }
+  if (round) dots(cx, target.y + target.h / 2, target.w / 2 + wave, 28, C.gold, now / 900, 2);
+  else { const { x, y, w, h } = target, e = 2 + Math.round(wave / 2); for (const [a, b, c, d] of [[x - e, y - e, w + e * 2, 2], [x - e, y + h + e - 2, w + e * 2, 2], [x - e, y - e, 2, h + e * 2], [x + w + e - 2, y - e, 2, h + e * 2]]) rect(a, b, c, d, C.gold); }
+  arrow(cx, at, up);
+  if (!title) return;
+  const w = 208, lines = more ? wrapText(more, w - 16) : [], h = 26 + lines.length * 10 + (lines.length ? 2 : 0), x = Math.round(clamp(cx - w / 2, 4, VW - w - 4));
+  const y = over ? (up ? hole.y - 8 - h : target.y - 44 - h) : target.y + target.h + 44;
+  if (!soft) frame(x, y, w, h, C.panel, C.gold);
+  text(title, soft ? cx : x + w / 2, y + 7, C.gold, { align: 'center', scale: textWidth(title, 2) <= w - 8 ? 2 : 1, shadow: soft ? '#7a4b12' : undefined });
+  lines.forEach((line, i) => text(line, x + w / 2, y + 27 + i * 10, C.text, { align: 'center' }));
+}
 
 // ---------- ачивки ----------
 
@@ -2497,9 +2568,10 @@ const text = (s, x, y, color = C.text, opt) => drawText(ctx, s, x, y, color, opt
 const inside = (p, r) => p.x >= r.x && p.y >= r.y && p.x < r.x + r.w && p.y < r.y + r.h;
 function frame(x, y, w, h, fill, border) { rect(x + 1, y, w - 2, h, border); rect(x, y + 1, w, h - 2, border); rect(x + 1, y + 1, w - 2, h - 2, fill); }
 function lighten(hex, k) { return `rgb(${[1, 3, 5].map((i) => Math.min(255, Math.round(parseInt(hex.slice(i, i + 2), 16) * k + 14)))})`; }
+let lastButton = null;
 function button(x, y, w, h, label, fn, { color = C.panel2, ink = C.text, primary = false, scale = 1 } = {}) {
   const r = { x, y, w, h, fn, primary };
-  hot.push(r);
+  hot.push(r); lastButton = r;
   const down = press && press.x === x && press.y === y && inside(pointer, r), hover = inside(pointer, r), dy = down ? 1 : 0;
   rect(x + 1, y + 2, w - 2, h - 1, C.black);
   frame(x, y + dy, w, h - 1, hover ? lighten(color, 1.15) : color, lighten(color, 1.6));
@@ -2516,14 +2588,14 @@ function dots(cx, cy, r, n, color, phase = 0, size = 1) {
 // Тело любого этапа. r - целый радиус спрайта, k - дополнительный масштаб
 function drawBody(tier, x, y, r, { k = 1, rot = 0, variant = 0, rim = null, foe = false } = {}) {
   r = Math.max(2, Math.round(r));
-  const lv = foe && tier >= STAGES - 1 ? FOE_GALAXY : lookOf(tier);
+  const lv = foe && tier === STAGES - 1 ? FOE_GALAXY : lookOf(tier), dim = foe && tier >= STAGES ? tier % DIMS : -1;
   if (lv === null || lv === undefined) {
     const v = tier === 1 ? 1 : variant;
     if (rim) sprite(rock(r + 2, v, rot, rim), x, y, k);
     sprite(rock(r, v, rot), x, y, k);
   } else {
     if (rim) sprite(silhouette(r + 2, rim), x, y, k);
-    sprite(planet(lv, r, ((rot / TAU) * FRAMES)), x, y, k);
+    sprite(planet(lv, r, ((rot / TAU) * FRAMES), dim), x, y, k);
   }
 }
 
@@ -3281,10 +3353,11 @@ function drawEnd() {
   text(gain, CX + 6, y + 199, C.cyan, { align: 'center' });
   icon('dust', CX - gw / 2 - 7, y + 198);
   drawStageRow(y + 216, game.stage);
-  playRow(y + 228, 32, T.again);
+  button(CX - 80, y + 228, 160, 32, T.toMenu, toMenu, { color: C.go, primary: true, scale: 2 });
+  // Новичка ведём в меню за первым улучшением, остальное пока не отвлекает
+  if (lesson()) return teach(lastButton, '', '', { soft: true });
   twoButtons(y + 266);
-  button(CX - 80, y + 294, 77, 20, T.share, share, { color: '#6b4a12', ink: C.gold });
-  button(CX + 3, y + 294, 77, 20, T.toMenu, toMenu);
+  button(CX - 80, y + 294, 160, 20, T.share, share, { color: '#6b4a12', ink: C.gold });
 }
 
 function drawMenu() {
@@ -3298,8 +3371,10 @@ function drawMenu() {
     if (i < 16) sprite(rock(5 + (i * 3) % 4, i % 5, a + spin), CX + Math.cos(a) * d, cy + Math.sin(a) * d * 0.8);
   }
   drawBody(1, CX, cy, 15 + Math.min(15, n), { rot: spin, rim: '#dff6ff' });
+  const step = lesson(), fresh = step === 'play';
   playRow(y + (API ? 138 : 164), 34, T.play);
-  if (API) {
+  const go = lastButton;
+  if (API && !fresh) {
     // Сегодня ещё не играл - кнопка зовёт, играл - показывает свой счёт
     const mine = dayBest(today()), side = mine ? String(mine) : T.dailyNew;
     button(CX - 104, y + 176, 208, 23, '', () => openScores('daily'), { color: '#6b4a12' });
@@ -3307,11 +3382,14 @@ function drawMenu() {
     text(T.daily, CX - 83, y + 184, C.gold);
     text(side, CX + 98, y + 184, mine ? '#ffffff' : Math.sin(now / 260) > -0.3 || reduced ? C.green : C.gold, { align: 'right' });
   }
-  twoButtons(y + 203);
+  let shop = null;
+  if (!fresh) {
+  shop = twoButtons(y + 203);
   button(CX - 104, y + 228, 102, 20, '', () => { page = 0; screen = 'medals'; clearFx(); }, { color: C.panel });
   const label = `${T.medalsTitle} ${meta.medals.length}/${MEDALS.length}`;
   text(label, CX - 53 + 6, y + 234, C.gold, { align: 'center' }); icon('medal', Math.round(CX - 53 - textWidth(label) / 2 - 7), y + 234, 1);
-  button(CX + 2, y + 228, 102, 20, T.howTitle, () => { screen = 'how'; clearFx(); }, { color: C.panel });
+  }
+  if (!fresh || !meta.veteran) button(fresh ? CX - 51 : CX + 2, y + (fresh ? 282 : 228), 102, 20, T.howTitle, () => { screen = 'how'; clearFx(); }, { color: C.panel });
   // До Солнца этапы видны сразу, а дальше открываются по мере рекордов
   drawStageRow(y + 263, Math.max(SUN, meta.far));
   if (meta.best) {
@@ -3330,6 +3408,11 @@ function drawMenu() {
   }
   // Номер версии в углу, если там его не закроют кнопки
   if (VH - 12 > y + 348 || VW - 4 - textWidth('V' + VERSION) > CX + 106) text('V' + VERSION, VW - 4, VH - 11, C.dim, { align: 'right' });
+  if (fresh) teach(go, T.learnPlay, '', { soft: true });
+  if (step === 'shop') {
+    if (giftFor(meta)) { gifted = giftFor(meta); meta.dust += gifted; saveMeta(); }
+    teach(shop, T.learnShop, (gifted ? t('learnGift', gifted) + ' ' : '') + T.learnShopMore, { up: false });
+  }
 }
 
 // ---------- улучшения ----------
@@ -3370,10 +3453,8 @@ function skillButton(key, x, y, w, h, fn) {
   // Точки показывают место: одна у первой способности, две у второй
   if (on && slots() > 1) for (let i = 0; i <= place; i++) rect(x + 3 + i * 4, y + 3, 3, 3, '#ffffff');
 }
-// Кнопка игры в меню и после партии. Рядом можно сменить способность одним нажатием
+// Кнопка игры в меню. Рядом можно сменить способность одним нажатием
 function playRow(y, h, label) {
-  // В партии дня способностей нет, и «Ещё раз» начинает её же
-  if (screen === 'end' && runDay) return button(CX - 80, y, 160, h, label, startDaily, { color: C.go, primary: true, scale: 2 });
   const have = owned(), list = have.length > 1 ? picked() : [], side = list.length * 32;
   list.forEach((key, i) => skillButton(key, CX - 104 + i * 32, y, 28, h, () => {
     const rest = have.filter((q) => q === key || !list.includes(q));
@@ -3385,15 +3466,18 @@ function shopButton(x, y, w) {
   // Кнопка светится, когда уже можно что-то купить
   const glow = affordable(), lit = glow && (reduced || Math.floor(now / 450) % 2);
   button(x, y, w, 22, '', openTree, { color: glow ? '#1c5f86' : C.panel2 });
+  const own = lastButton;
   text(T.upgrades, x + w / 2 + 7, y + 7, lit ? '#ffffff' : C.cyan, { align: 'center' });
   icon('dust', Math.round(x + w / 2 - textWidth(T.upgrades) / 2 - 7), y + 6);
+  return own;
 }
 function twoButtons(y) {
   if (!API) return shopButton(CX - 80, y, 160);
-  shopButton(CX - 104, y, 102);
+  const own = shopButton(CX - 104, y, 102);
   // После партии на кнопке сразу видно место за сегодня
   const place = screen === 'end' && result?.day?.place, label = place ? t('place', place) : screen === 'end' && sending ? (sending === 'busy' ? T.sending : T.notSent) : T.scores;
   button(CX + 2, y, 102, 22, label, () => openScores(screen === 'end' && runDay ? 'daily' : place || tab === 'daily' ? 'day' : tab), { color: place ? '#6b4a12' : C.panel2, ink: C.gold });
+  return own;
 }
 // ---------- древо ----------
 
@@ -3403,7 +3487,9 @@ function openTree() {
   keepRecord(); sendRun(); screen = 'shop'; clearFx(); camera = [0, 0]; grab = null; bought = null;
   // Сразу показываем самое дешёвое из того, что можно открыть
   const next = NODES.filter((n) => isNear(meta.up, n)).sort((a, b) => a.price - b.price)[0];
-  choose(next ?? NODES[0]);
+  tapped = praise = false;
+  if (lesson()) near = true;
+  choose(lesson() ? nodeOf[FIRST] : next ?? NODES[0]);
 }
 // Выбранный узел всегда виден: если он за краем, древо подвигается ровно на столько, сколько нужно
 function choose(n) {
@@ -3427,6 +3513,7 @@ function nodeAt(p) {
 }
 function buy(n) {
   if (n.price > meta.dust) { toast = { text: T.poor, until: now + 1300 }; return; }
+  praise = !!lesson();
   meta.dust -= n.price; meta.up = { ...meta.up, [n.up]: n.level };
   if (n.skill) setSkill(slots() - 1, n.up); // новую способность хочется сразу попробовать
   bought = { at: now, n };
@@ -3457,9 +3544,10 @@ function drawShop() {
   drawIcon(ctx, n.up, x + 8, y + 9, 2, [col, '#ffffff']);
   text(nameOfNode(n), x + 34, y + 7, C.text);
   wrapText(T.nodes[n.up][n.level], w - 40).forEach((line, i) => text(line, x + 34, y + 18 + i * 9, C.dim));
+  let open1 = null;
   if (can) {
     const rich = n.price <= meta.dust, label = t('openFor', n.price);
-    button(x + 5, by, w - 10, 15, '', () => buy(n), { color: rich ? C.go : C.panel2 });
+    button(x + 5, by, w - 10, 15, '', () => buy(n), { color: rich ? C.go : C.panel2 }); open1 = lastButton;
     text(label, x + w / 2 - 6, by + 4, rich ? '#ffffff' : C.dim, { align: 'center' });
     icon('dust', Math.round(x + w / 2 + textWidth(label) / 2) - 2, by + 3);
   } else if (open && n.skill) {
@@ -3475,6 +3563,13 @@ function drawShop() {
     choose(NODES.find((q) => q.up === key));
   }));
   button(x + side, VH - 34, w - side, 30, T.play, start, { color: C.go, primary: true, scale: 2 });
+  // Первая покупка по шагам: кружок, кнопка «Открыть», старт
+  const step = lesson();
+  if (step === 'node') {
+    const [a, b] = placeOf(n), px = L.cx + ((a - camera[0]) * L.scale) / S, py = L.cy + ((b - camera[1]) * L.scale) / S, R = Math.round(((radiusOfNode(n) + 6) * L.scale) / S);
+    teach({ x: Math.round(px) - R, y: Math.round(py) - R, w: R * 2, h: R * 2, fn: () => { tapped = true; } }, T.learnNode, T.learnNodeMore, { round: true });
+  } else if (step === 'buy' && open1) teach(open1, T.learnBuy, T.learnBuyMore, { hole: L.card, over: true });
+  else if (praise) teach(lastButton, T.learnGo, T.learnGoMore, { up: false });
 }
 
 // ---------- ачивки и правила ----------
@@ -3728,7 +3823,7 @@ canvas.addEventListener('pointerdown', (e) => {
   try { canvas.setPointerCapture(e.pointerId); } catch { /* указатель уже отпущен */ }
   const hit = hot.find((r) => inside(pointer, r));
   if (hit) { press = hit; return; }
-  if (screen === 'shop') { grab = { x: pointer.x, y: pointer.y, camera, moved: false }; return; }
+  if (screen === 'shop' && !lesson() && !praise) { grab = { x: pointer.x, y: pointer.y, camera, moved: false }; return; }
   if (screen === 'play' && !paused && e.pointerType !== 'mouse') { stick = { x: pointer.x, y: pointer.y, id: e.pointerId }; mouse = null; }
 });
 canvas.addEventListener('pointermove', (e) => {
@@ -3740,7 +3835,7 @@ canvas.addEventListener('pointermove', (e) => {
     if (Math.hypot(dx, dy) > 5) grab.moved = true;
     if (grab.moved) camera = [grab.camera[0] - dx * k, grab.camera[1] - dy * k];
   }
-  canvas.style.cursor = hot.some((r) => inside(pointer, r)) || (screen === 'shop' && nodeAt(pointer)) ? 'pointer' : 'default';
+  canvas.style.cursor = hot.some((r) => inside(pointer, r)) || (screen === 'shop' && !lesson() && !praise && nodeAt(pointer)) ? 'pointer' : 'default';
   // Джойстик едет за пальцем, чтобы разворот всегда был быстрым
   if (stick) { const dx = pointer.x - stick.x, dy = pointer.y - stick.y, l = Math.hypot(dx, dy); if (l > 34) { stick.x += (dx / l) * (l - 34); stick.y += (dy / l) * (l - 34); } }
 });
