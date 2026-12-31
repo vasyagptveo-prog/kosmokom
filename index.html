@@ -1139,14 +1139,16 @@ const LOOKS = {
   trail: [['', 0], ['sparks', 300], ['bubbles', 800], ['snow', 1500], ['hearts', 3000], ['coins', 5000], ['comet', 9000], ['bow', 16000]],
 };
 const KINDS = Object.keys(LOOKS);
-const has = (kind, key) => LOOKS[kind].some(([k]) => k === key);
+// Эти не купить: их дают за серию дней. Третье число - сколько дней нужно
+const GIFTS = [['wear', 'helmet', 3], ['trail', 'fire', 7], ['paint', 'aurora', 14], ['wear', 'dragon', 30]];
+const has = (kind, key) => LOOKS[kind].some(([k]) => k === key) || GIFTS.some(([a, k]) => a === kind && k === key);
 const priceOf = (kind, key) => LOOKS[kind].find(([k]) => k === key)[1];
 const noLooks = () => ({ own: [], paint: '', wear: '', trail: '' });
 const ownsLook = (looks, key) => !key || looks.own.includes(key);
 // Чужим данным не верим: остаётся только то, что есть в списке, а надето только купленное
 function mergeLooks(mine, theirs) {
   const a = mine || noLooks(), b = theirs && typeof theirs === 'object' ? theirs : {}, listed = Array.isArray(b.own) ? b.own : [], out = noLooks();
-  out.own = KINDS.flatMap((kind) => LOOKS[kind].map(([k]) => k)).filter((k) => k && (listed.includes(k) || a.own.includes(k)));
+  out.own = [...KINDS.flatMap((kind) => LOOKS[kind].map(([k]) => k)), ...GIFTS.map(([, k]) => k)].filter((k) => k && (listed.includes(k) || a.own.includes(k)));
   for (const kind of KINDS) out[kind] = [a[kind], b[kind]].find((k) => k && typeof k === 'string' && has(kind, k) && out.own.includes(k)) ?? '';
   return out;
 }
@@ -1158,12 +1160,52 @@ function buyLook(meta, kind, key) {
   return true;
 }
 
-return { LOOKS, KINDS, priceOf, noLooks, ownsLook, mergeLooks, buyLook };
+return { LOOKS, KINDS, GIFTS, priceOf, noLooks, ownsLook, mergeLooks, buyLook };
+})();
+const $streak = (() => {
+// Серия дней в «Партии дня»: пыль за каждый день и облики, которые нельзя купить.
+// День приходит с сервера вместе с миром, поэтому переводить часы на устройстве бесполезно.
+const { GIFTS, ownsLook } = $looks;
+
+const PAYS = [100, 150, 200, 300, 400, 500, 600]; // с седьмого дня награда не растёт
+const payOf = (run) => PAYS[Math.min(run, PAYS.length) - 1];
+const GRACE = 2; // один пропущенный день прощается
+const numberOf = (day) => (typeof day === 'string' && /^\d{4}-\d\d-\d\d$/.test(day) ? Math.round(Date.parse(day + 'T00:00:00Z') / 864e5) : NaN);
+const nextDay = (day) => new Date((numberOf(day) + 1) * 864e5).toISOString().slice(0, 10);
+const gap = (streak, day) => (streak ? numberOf(day) - numberOf(streak.day) : NaN);
+// Сколько дней в серии сейчас. Ноль, если она сгорела или ещё не начиналась
+const runNow = (streak, day) => (Math.abs(gap(streak, day)) <= GRACE ? streak.run : 0);
+const playedOn = (streak, day) => gap(streak, day) === 0;
+// Вчера не играл: сегодня последний день, когда серию ещё можно продолжить
+const atRisk = (streak, day) => gap(streak, day) === GRACE;
+// Засчитывает день. Второй раз за тот же день ничего не даёт
+function playDay(meta, day) {
+  const old = meta.streak, far = gap(old, day);
+  if (Number.isNaN(numberOf(day)) || (far <= 0 && far >= -GRACE)) return null;
+  const run = runNow(old, day) + 1, pay = payOf(run);
+  meta.streak = { day, run, best: Math.max(run, old?.best ?? 0) };
+  meta.dust += pay;
+  const gifts = GIFTS.filter(([, key, need]) => run >= need && !ownsLook(meta.looks, key));
+  for (const [kind, key] of gifts) meta.looks = { ...meta.looks, own: [...meta.looks.own, key], [kind]: meta.looks[kind] || key }; // своё не снимаем
+  return { run, pay, gifts };
+}
+const whole = (v) => (Number.isSafeInteger(v) && v > 0 && v < 1e5 ? v : 0);
+const clean = (s) => (s && typeof s === 'object' && !Number.isNaN(numberOf(s.day)) && whole(s.run) ? { day: s.day, run: s.run, best: Math.max(s.run, whole(s.best)) } : null);
+// Из двух устройств остаётся серия подлиннее, если она ещё жива
+function mergeStreak(mine, theirs) {
+  const a = clean(mine), b = clean(theirs);
+  if (!a || !b) return a || b;
+  const [late, early] = gap(a, b.day) > 0 ? [b, a] : [a, b];
+  return { day: late.day, run: Math.max(late.run, runNow(early, late.day)), best: Math.max(a.best, b.best) };
+}
+
+return { PAYS, payOf, nextDay, runNow, playedOn, atRisk, playDay, mergeStreak };
 })();
 const $save = (() => {
 // Перенос прогресса между устройствами: что едет и как соединяется с тем, что уже есть
 const { UPGRADES } = $engine;
 const { mergeLooks } = $looks;
+const { mergeStreak } = $streak;
 const { MEDALS, STATS } = $medals;
 
 const count = (v, max = 1e9) => (Number.isSafeInteger(v) && v > 0 ? Math.min(v, max) : 0);
@@ -1176,8 +1218,8 @@ function carry(old) {
   if (old.best > 0) got.veteran = true;
   return got;
 }
-function packSave({ token, name, up, dust, best, far, skill, skill2, sent, stat, medals, looks }) {
-  return JSON.stringify({ token, name, up, dust, best, far, skill, skill2, sent, stat, medals, looks });
+function packSave({ token, name, up, dust, best, far, skill, skill2, sent, stat, medals, looks, streak }) {
+  return JSON.stringify({ token, name, up, dust, best, far, skill, skill2, sent, stat, medals, looks, streak });
 }
 // Присланному не верим на слово: берём только понятные поля. Из двух сохранений остаётся лучшее,
 // поэтому перенос ничего не отнимает. На негодные данные отвечает null
@@ -1195,7 +1237,7 @@ function mergeSave(mine, text) {
   const pick = (theirs, own) => (typeof theirs === 'string' && up[theirs] ? theirs : own);
   const sent = o.sent && /^\d{4}-\d\d-\d\d$/.test(o.sent.day) && count(o.sent.score) ? { day: o.sent.day, score: o.sent.score } : null;
   return {
-    token: o.token, up, sent, stat, looks: mergeLooks(mine.looks, o.looks), medals: MEDALS.map((m) => m.key).filter((key) => got.includes(key) || mine.medals?.includes(key)),
+    token: o.token, up, sent, stat, looks: mergeLooks(mine.looks, o.looks), streak: mergeStreak(mine.streak, o.streak), medals: MEDALS.map((m) => m.key).filter((key) => got.includes(key) || mine.medals?.includes(key)),
     name: typeof o.name === 'string' && /^[A-ZА-ЯЁ0-9 -]{2,14}$/.test(o.name) ? o.name : mine.name,
     skill: pick(o.skill, mine.skill), skill2: pick(o.skill2, mine.skill2),
     dust: Math.max(mine.dust, count(o.dust)), best: Math.max(mine.best, count(o.best)), far: Math.max(mine.far, count(o.far, 999)),
@@ -1316,7 +1358,7 @@ return { API, ask, newToken };
 })();
 const $i18n = (() => {
 // Номер версии в углу меню. Должен совпадать с package.json, за этим следит тест
-const VERSION = '0.26';
+const VERSION = '0.27';
 const TEXT = {
   ru: {
     title: 'КОСМОКОМ', tagline: 'ИЗ КАМЕШКА В ГАЛАКТИКУ', play: 'ИГРАТЬ', resume: 'ПРОДОЛЖИТЬ',
@@ -1378,8 +1420,10 @@ const TEXT = {
       hole: ['ЧЁРНАЯ ДЫРА', 'СПОСОБНОСТЬ: СТЯГИВАЕТ КАМНИ И ОТДАЁТ ИХ ТЕБЕ', 'ЗАТЯГИВАЕТ И ЛОМАЕТ ДАЖЕ КРАСНЫХ'], bait: ['ПРИМАНКА', 'СПОСОБНОСТЬ: КРАСНЫЕ ЛЕТЯТ К НЕЙ, А НЕ К ТЕБЕ', 'ДЕРЖИТСЯ ДОЛЬШЕ, А В КОНЦЕ ВЗРЫВАЕТСЯ'],
       flood: ['ВЫСОКИЙ ПРИЛИВ', 'ПРИЛИВ ДЛИТСЯ ДОЛЬШЕ'], march: ['БОЛЬШОЙ ПАРАД', 'В ПАРАДЕ СЕМЬ ПЛАНЕТ ВМЕСТО ЧЕТЫРЁХ'], burst: ['ЩЕДРАЯ СВЕРХНОВАЯ', 'ПОСЛЕ ВЗРЫВА ОСТАЁТСЯ ВДВОЕ БОЛЬШЕ КАМНЕЙ'], hour: ['ЗОЛОТОЙ ЧАС', 'В ЗВЁЗДНЫЙ ЧАС ПЫЛЬ И ОЧКИ ВТРОЙНЕ'],
     },
-    looks: 'ОБЛИКИ', looksNew: 'НОВОЕ!', lookKinds: ['ОКРАСКИ', 'НАРЯДЫ', 'СЛЕДЫ'], lookOn: 'НАДЕТО', lookOwn: 'ЕСТЬ', lookPlain: 'КАК ОБЫЧНО', lookWorn: 'ЛЕТИТ С ТОБОЙ', lookBuy: 'КУПИТЬ ЗА {0}', lookPoor: 'НЕ ХВАТАЕТ {0}', lookGot: 'ТВОЁ: {0}!',
-    lookNames: { ice: 'ЛЁД', lava: 'ЛАВА', emerald: 'ИЗУМРУД', candy: 'КОНФЕТА', amethyst: 'АМЕТИСТ', gold: 'ЗОЛОТО', rainbow: 'РАДУГА', eyes: 'ГЛАЗАСТИК', stache: 'УСАЧ', shades: 'ТЁМНЫЕ ОЧКИ', cat: 'КОСМОКОТ', wizard: 'ВОЛШЕБНИК', wings: 'АНГЕЛ', crown: 'КОРОЛЬ', sparks: 'ИСКРЫ', bubbles: 'ПУЗЫРИ', snow: 'СНЕЖИНКИ', hearts: 'СЕРДЕЧКИ', coins: 'МОНЕТЫ', comet: 'КОМЕТА', bow: 'РАДУЖНЫЙ СЛЕД' },
+    looks: 'ОБЛИКИ', looksNew: 'НОВОЕ!', lookKinds: ['ОКРАСКИ', 'НАРЯДЫ', 'СЛЕДЫ', 'ОСОБЫЕ'], lookOn: 'НАДЕТО', lookOwn: 'ЕСТЬ', lookPlain: 'КАК ОБЫЧНО', lookWorn: 'ЛЕТИТ С ТОБОЙ', lookBuy: 'КУПИТЬ ЗА {0}', lookPoor: 'НЕ ХВАТАЕТ {0}', lookGot: 'ТВОЁ: {0}!',
+    lookNames: { ice: 'ЛЁД', lava: 'ЛАВА', emerald: 'ИЗУМРУД', candy: 'КОНФЕТА', amethyst: 'АМЕТИСТ', gold: 'ЗОЛОТО', rainbow: 'РАДУГА', eyes: 'ГЛАЗАСТИК', stache: 'УСАЧ', shades: 'ТЁМНЫЕ ОЧКИ', cat: 'КОСМОКОТ', wizard: 'ВОЛШЕБНИК', wings: 'АНГЕЛ', crown: 'КОРОЛЬ', sparks: 'ИСКРЫ', bubbles: 'ПУЗЫРИ', snow: 'СНЕЖИНКИ', hearts: 'СЕРДЕЧКИ', coins: 'МОНЕТЫ', comet: 'КОМЕТА', bow: 'РАДУЖНЫЙ СЛЕД', helmet: 'КОСМОНАВТ', fire: 'ОГНЕННЫЙ ХВОСТ', aurora: 'СИЯНИЕ', dragon: 'ДРАКОН' },
+    streakNow: 'СЕРИЯ: {0}', streakBest: 'ЛУЧШАЯ: {0}', streakDay: 'СЕРИЯ ДНЕЙ: {0}', streakRule: 'ОДИН ПРОПУСК НЕ СТРАШЕН', streakRisk: 'СЫГРАЙ, А ТО СГОРИТ!', streakSave: 'СПАСИ СЕРИЮ!',
+    giftDay: '{0} ДН.', giftGot: 'ПОДАРОК: {0}!', giftRule: 'ИГРАЙ В ПАРТИЮ ДНЯ КАЖДЫЙ ДЕНЬ', giftNeed: '{0}: НУЖНА СЕРИЯ {1}', giftOff: 'НАЖМИ, ЧТОБЫ НАДЕТЬ',
     learnPlay: 'НАЧАТЬ ИГРАТЬ', learnShop: 'СТАНЬ СИЛЬНЕЕ!', learnGift: 'ДАРИМ {0} ПЫЛИ!', learnShopMore: 'ЗА КАМНИ И ЭТАПЫ ТЫ ПОЛУЧАЕШЬ ПЫЛЬ. ТРАТЬ ЕЁ ЗДЕСЬ',
     learnNode: 'НАЖМИ НА КРУЖОК', learnNodeMore: 'КАЖДЫЙ КРУЖОК - УЛУЧШЕНИЕ. НАЧНИ С ПРИТЯЖЕНИЯ', learnBuy: 'ТЕПЕРЬ ОТКРОЙ', learnBuyMore: 'ЗДЕСЬ НАПИСАНО, ЧТО ОНО ДАЁТ И СКОЛЬКО СТОИТ. УЛУЧШЕНИЕ ОСТАНЕТСЯ НАВСЕГДА',
     learnGo: 'ГОТОВО! ЛЕТИ', learnGoMore: 'КАМНИ ТЕПЕРЬ САМИ ТЯНУТСЯ К ТЕБЕ. НАКОПИШЬ ЕЩЁ ПЫЛИ - ОТКРОЕШЬ СЛЕДУЮЩИЙ КРУЖОК',
@@ -1450,8 +1494,10 @@ const TEXT = {
       hole: ['BLACK HOLE', 'ABILITY: GATHERS ROCKS AND GIVES THEM TO YOU', 'SWALLOWS AND BREAKS EVEN RED ONES'], bait: ['DECOY', 'ABILITY: RED ONES CHASE IT INSTEAD OF YOU', 'LASTS LONGER AND EXPLODES AT THE END'],
       flood: ['SPRING TIDE', 'HIGH TIDE LASTS LONGER'], march: ['GRAND PARADE', 'SEVEN PLANETS IN A PARADE INSTEAD OF FOUR'], burst: ['RICH SUPERNOVA', 'TWICE AS MANY ROCKS AFTER THE BLAST'], hour: ['GOLDEN HOUR', 'TRIPLE DUST AND SCORE IN A STAR HOUR'],
     },
-    looks: 'LOOKS', looksNew: 'NEW!', lookKinds: ['PAINTS', 'OUTFITS', 'TRAILS'], lookOn: 'ON', lookOwn: 'YOURS', lookPlain: 'PLAIN', lookWorn: 'FLIES WITH YOU', lookBuy: 'BUY FOR {0}', lookPoor: '{0} MORE NEEDED', lookGot: 'YOURS: {0}!',
-    lookNames: { ice: 'ICE', lava: 'LAVA', emerald: 'EMERALD', candy: 'CANDY', amethyst: 'AMETHYST', gold: 'GOLD', rainbow: 'RAINBOW', eyes: 'GOOGLY EYES', stache: 'MOUSTACHE', shades: 'SHADES', cat: 'SPACE CAT', wizard: 'WIZARD', wings: 'ANGEL', crown: 'KING', sparks: 'SPARKS', bubbles: 'BUBBLES', snow: 'SNOWFLAKES', hearts: 'HEARTS', coins: 'COINS', comet: 'COMET', bow: 'RAINBOW TRAIL' },
+    looks: 'LOOKS', looksNew: 'NEW!', lookKinds: ['PAINTS', 'OUTFITS', 'TRAILS', 'SPECIAL'], lookOn: 'ON', lookOwn: 'YOURS', lookPlain: 'PLAIN', lookWorn: 'FLIES WITH YOU', lookBuy: 'BUY FOR {0}', lookPoor: '{0} MORE NEEDED', lookGot: 'YOURS: {0}!',
+    lookNames: { ice: 'ICE', lava: 'LAVA', emerald: 'EMERALD', candy: 'CANDY', amethyst: 'AMETHYST', gold: 'GOLD', rainbow: 'RAINBOW', eyes: 'GOOGLY EYES', stache: 'MOUSTACHE', shades: 'SHADES', cat: 'SPACE CAT', wizard: 'WIZARD', wings: 'ANGEL', crown: 'KING', sparks: 'SPARKS', bubbles: 'BUBBLES', snow: 'SNOWFLAKES', hearts: 'HEARTS', coins: 'COINS', comet: 'COMET', bow: 'RAINBOW TRAIL', helmet: 'ASTRONAUT', fire: 'FIRE TAIL', aurora: 'AURORA', dragon: 'DRAGON' },
+    streakNow: 'STREAK: {0}', streakBest: 'BEST: {0}', streakDay: 'DAY STREAK: {0}', streakRule: 'ONE MISSED DAY IS FINE', streakRisk: 'PLAY OR LOSE IT!', streakSave: 'SAVE STREAK!',
+    giftDay: '{0} DAYS', giftGot: 'GIFT: {0}!', giftRule: 'PLAY THE DAILY RUN EVERY DAY', giftNeed: '{0}: STREAK OF {1} NEEDED', giftOff: 'TAP TO WEAR',
     learnPlay: 'START PLAYING', learnShop: 'GET STRONGER!', learnGift: 'A GIFT: {0} DUST!', learnShopMore: 'ROCKS AND STAGES GIVE YOU DUST. SPEND IT HERE',
     learnNode: 'TAP THE CIRCLE', learnNodeMore: 'EVERY CIRCLE IS AN UPGRADE. START WITH THE PULL', learnBuy: 'NOW UNLOCK IT', learnBuyMore: 'HERE IS WHAT IT DOES AND WHAT IT COSTS. AN UPGRADE STAYS FOREVER',
     learnGo: 'DONE! FLY', learnGoMore: 'ROCKS NOW DRIFT TOWARDS YOU. SAVE MORE DUST TO UNLOCK THE NEXT CIRCLE',
@@ -1758,6 +1804,7 @@ const rgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
 const ramp = (...list) => { const c = list.map(rgb); return (l) => { const p = min(0.999, max(0, l)) * (c.length - 1), i = floor(p), k = p - i; return c[i].map((v, n) => v + (c[i + 1][n] - v) * k); }; };
 const hue = (h, l) => [0, 2 / 3, 1 / 3].map((o) => { const q = abs((((h + o) % 1) + 1) % 1 * 6 - 3) - 1; return 255 * min(1, min(1, max(0, q)) * (0.35 + l * 0.75) + max(0, l - 0.62) * 1.5 + 0.06); });
 const PINKS = ramp('#a83a80', '#ff7cc0', '#ffc0e2', '#ffffff'), CREAM = ramp('#a08a9c', '#f4dcec', '#ffffff', '#ffffff');
+const GREENS = ramp('#04243a', '#0aa08a', '#4dffb4', '#e6fff0'), VIOLETS = ramp('#1c0c4a', '#7a2ad8', '#e060ff', '#ffe4ff');
 // l - светлота точки от 0 до 1, x и y от -1 до 1, t - поворот
 const PAINTS = {
   ice: ramp('#123a78', '#2f86d8', '#8fdcff', '#e8fbff', '#ffffff'),
@@ -1766,6 +1813,7 @@ const PAINTS = {
   candy: (l, x, y, t) => (sin((x * cos(t) + y * sin(t)) * 7 + (y * cos(t) - x * sin(t)) * 4) > 0 ? PINKS : CREAM)(l * 0.8 + 0.2),
   amethyst: ramp('#25104e', '#5a2fb8', '#a06aff', '#e0c4ff', '#ffffff'),
   gold: ramp('#5a3208', '#b06a10', '#ffb820', '#ffe67a', '#fffbe0'),
+  aurora: (l, x, y, t) => { const q = 0.5 + 0.5 * sin(y * 4.2 + sin(x * 3.4 + t * 2) * 1.3 + t), a = GREENS(l * 0.85 + 0.12), b = VIOLETS(l * 0.85 + 0.12); return a.map((v, i) => v + (b[i] - v) * q); },
   rainbow: (l, x, y, t) => hue(x * 0.32 + y * 0.32 - t / TAU, l),
 };
 const paintOn = (key, color, x, y, t) => PAINTS[key]((color[0] * 0.3 + color[1] * 0.59 + color[2] * 0.11) / 255, x, y, t);
@@ -1806,6 +1854,25 @@ const WEARS = {
     for (let i = 0; i < 3; i++) { const c = -0.42 + i * 0.27 - u * 0.55, len = 0.82 - i * 0.2; if (u > 0 && u < len && abs(y - c) < 0.17 * sqrt(1 - u / len) + 0.02) return y > c + 0.06 ? '#a8c0f0' : '#ffffff'; }
     return dotEyes(x, y, p) ?? smile(x, y, 0.2);
   },
+  helmet: (x, y, p) => {
+    // Стеклянный шар вокруг, антенна с огоньком и рация сбоку
+    const d = hypot(x, y); if (d > 1.24 && d < 1.38) return x + y < -0.9 ? '#ffffff' : '#a8c4e8';
+    if (d <= 1.24 && d > 1.02 && x < 0 && y < 0 && abs(d - 1.12) < 0.05) return '#dff6ff';
+    if (hypot(x - 0.62, y + 1.78) < 0.14) return '#ff5d73'; if (box(x, y, 0.62, -1.42, 0.05, 0.24)) return '#a8c4e8';
+    if (box(abs(x), y, 1.42, 0, 0.13, 0.3)) return abs(y) < 0.1 ? '#ffb02a' : '#6f86c0';
+    return eyes(x, y, p, 0.27) ?? smile(x, y, 0.22);
+  },
+  dragon: (x, y, p) => {
+    const u = abs(x), h = (y + 1.62) / 0.9, c = 0.86 - h * 0.42; // рога сходятся вниз, ко лбу
+    if (h > 0 && h < 1 && abs(u - c) < 0.05 + 0.17 * h) return floor(h * 5) % 2 ? '#ffd890' : '#e8a848';
+    const k = u - 0.94; // перепончатые крылья: край вырезан дугами
+    if (k > 0 && k < 1.08) { const up = -0.3 - k * 0.8 + max(0, k - 0.7) * 1.4, low = 0.36 - k * 0.55 - 0.16 * abs(sin(k * 8.7)); if (y > up && y < low) return y < up + 0.12 ? '#ff9a4a' : abs(sin(k * 8.7)) < 0.2 ? '#8a1c3c' : '#d8405a'; }
+    const d = hypot((u - 0.4) * 0.9, y + 0.14); // узкий зрачок
+    if (p.shut ? box(u, y, 0.4, -0.12, 0.24, 0.05) : d < 0.3 && y > -0.36 + (0.62 - u) * 0.5) return p.shut || d > 0.23 || abs(u - 0.4 - (x > 0 ? 1 : -1) * p.lx * 0.08) < 0.055 ? INK : '#ffd84a';
+    if (hypot(u - 0.13, y - 0.22) < 0.07) return INK;
+    if (abs(y - 0.46) < 0.045 && u < 0.46) return INK;
+    return y > 0.46 && y < 0.7 && abs(u - 0.3) < (0.7 - y) * 0.45 ? '#ffffff' : null; // клыки
+  },
   crown: (x, y, p) => {
     const u = x / 0.72, top = -1.02 - 0.48 * abs(cos(u * 1.5 * Math.PI)); // три зубца
     if (abs(u) < 1 && y < -0.66 && y > top) return y > -0.84 ? (abs(((u * 2.5 + 10.5) % 1) - 0.5) < 0.18 ? '#ff4d8a' : '#d98a1c') : y < top + 0.1 ? '#fff6b8' : x > 0.3 ? '#f0a820' : '#ffd24a';
@@ -1844,6 +1911,10 @@ function drawWake(ctx, key, points, r) {
     if (key === 'bow') {
       const wide = max(2, r / 4.5), s = Math.ceil(wide) + 1; ctx.globalAlpha = 0.75 * (1 - k) ** 1.2;
       BOW.forEach((c, i) => { const q = (i - 2.5) * wide; put(x - dy * q - s / 2, y + dx * q - s / 2, s, s, c); });
+    } else if (key === 'fire') {
+      // Пламя: широкое и белое у тела, к хвосту узкое и тёмное
+      const w = r * 0.85 * (1 - k) ** 1.3, s = max(3, Math.round(r / 5)), e = max(TRAIL_STEP + 1, s); ctx.globalAlpha = 0.85 * (1 - k) ** 0.7;
+      for (let q = -w; q <= w; q += s) { const f = abs(q) / (w + 0.01) + k * 1.1 + (((n * 5 + Math.round(q / s) * 3) % 7 + 7) % 7) / 14; if (f < 1.7) put(x - dy * q - e / 2, y + dx * q - e / 2, e, e, f < 0.5 ? '#fff6c0' : f < 0.85 ? '#ffd84a' : f < 1.25 ? '#ff9a2a' : '#d8481c'); }
     } else if (key === 'comet') {
       for (let i = 0; i < 3; i++) { const q = (((n * 7 + i * 5) % 11) / 5 - 1) * r * 0.75 * (1 - k * 0.8), s = max(1, Math.round((1 - k) * (i ? 3 : 5))); ctx.globalAlpha = 0.85 * (1 - k); put(x - dy * q - s / 2, y + dx * q - s / 2, s, s, ['#ffffff', '#7fe3ff', '#4a8cff'][(n + i) % 3]); }
     } else if (n % 2 === 0) {
@@ -2127,6 +2198,8 @@ const maxOf = (up) => Math.max(...NODES.filter((n) => n.up === up).map((n) => n.
 const isOpen = (up, n) => (up[n.up] ?? 0) >= n.level;
 const isNear = (up, n) => !isOpen(up, n) && (!n.from.length || n.from.some((key) => isOpen(up, nodeOf[key])));
 const ICONS = {
+  fire: ['....a....', '...aa....', '...aaa...', '.a.aaaa..', '.aaabaaa.', 'aaabbbaaa', 'aabbbbbaa', '.abbbbba.', '..aaaaa..'],
+  gift: ['..bb.bb..', '.b..b..b.', '..bbbbb..', 'aaaabaaaa', 'aaaabaaaa', '.........', 'aaaabaaaa', 'aaaabaaaa', 'aaaabaaaa'],
   daily: ['..b...b..', '.aaaaaaa.', 'abbbbbbba', 'aaaaaaaaa', 'a.......a', 'a...b...a', 'a..bbb..a', 'a...b...a', '.aaaaaaa.'],
   dust: ['....a....', '....a....', '...aba...', '.aabbbaa.', 'aabbbbbaa', '.aabbbaa.', '...aba...', '....a....', '....a....'],
   pull: ['aa.....aa', 'aa.....aa', 'bb.....bb', 'aa.....aa', 'aa.....aa', 'aaa...aaa', '.aaaaaaa.', '..aaaaa..', '.........'],
@@ -2474,7 +2547,8 @@ const { drawText, textWidth, wrapText } = $font;
 const { planet, silhouette, FRAMES, FOE_GALAXY, DIMS, FORM } = $planets;
 const { FORMS } = $forms;
 const { FOOD_FROM, food } = $food;
-const { LOOKS, KINDS, buyLook, mergeLooks, noLooks, ownsLook, priceOf } = $looks;
+const { PAYS, atRisk, mergeStreak, nextDay, payOf, playDay, playedOn, runNow } = $streak;
+const { GIFTS, LOOKS, KINDS, buyLook, mergeLooks, noLooks, ownsLook, priceOf } = $looks;
 const { TRAIL_LIFE, TRAIL_STEP, drawWake, wear } = $paints;
 const { FIRST, giftFor, lessonOf } = $learn;
 const { rock, ROCK_COLOR, GOLD_ROCK } = $rocks;
@@ -2520,10 +2594,10 @@ let before = null;
 if (!TEST && !NEW && !store.get('meta')) try { before = JSON.parse(localStorage.getItem('kom.meta')); } catch { /* там пусто или мусор */ }
 const meta = Object.assign({
   lang: (navigator.language || 'en').toLowerCase().startsWith('ru') ? 'ru' : 'en', mute: false, best: 0, far: 0, dust: TEST ? 180000 : 0, up: {}, skill: '', skill2: '', seenSkills: {}, seenRed: false, seenNew: false,
-  token: '', name: '', sent: null, stat: {}, medals: [], looks: noLooks(),
+  token: '', name: '', sent: null, stat: {}, medals: [], looks: noLooks(), streak: null,
 }, carry(before), store.get('meta', {}));
 if (JUMP) { for (const n of NODES) meta.up[n.up] = maxOf(n.up); meta.skill ||= 'dash'; meta.skill2 ||= 'slow'; }
-meta.looks = mergeLooks(null, meta.looks);
+meta.looks = mergeLooks(null, meta.looks); meta.streak = mergeStreak(null, meta.streak);
 if (TEST) meta.dust = Math.max(meta.dust, 180000);
 const saveMeta = () => store.set('meta', meta);
 if (meta.seenDash) meta.seenSkills.dash = true; // так подсказка про рывок хранилась до версии 0.9
@@ -2683,11 +2757,11 @@ function drawMedal() {
   if (!medalAt) { medalAt = now; sfx.medal(); }
   const age = now - medalAt, m = medalQueue[0];
   if (age > 2600) { medalQueue.shift(); medalAt = 0; return; }
-  const gain = '+' + m.dust, w = textWidth(m.text) + textWidth(gain) + 40, x = Math.round(CX - w / 2), y = Math.round(screen === 'play' ? VH * 0.24 + 22 : 4 - 24 * (1 - Math.min(1, age / 180)));
+  const gain = '+' + m.dust, w = textWidth(m.text) + (m.dust ? textWidth(gain) + 40 : 24), x = Math.round(CX - w / 2), y = Math.round(screen === 'play' ? VH * 0.24 + 22 : 4 - 24 * (1 - Math.min(1, age / 180)));
   ctx.globalAlpha = Math.min(1, age / 180, (2600 - age) / 300) * 0.92;
   frame(x, y, w, 18, '#3a2a0e', C.gold);
-  icon(m.icon, x + 5, y + 4, 1, C.gold); text(m.text, x + 18, y + 5, '#ffffff');
-  text(gain, x + w - 16, y + 5, C.cyan, { align: 'right' }); icon('dust', x + w - 13, y + 4);
+  icon(m.icon, x + 5, y + 4, 1, INKS[m.icon] === INKS.fire || !m.dust ? null : C.gold); text(m.text, x + 18, y + 5, '#ffffff');
+  if (m.dust) { text(gain, x + w - 16, y + 5, C.cyan, { align: 'right' }); icon('dust', x + w - 13, y + 4); }
   ctx.globalAlpha = 1;
 }
 
@@ -2930,10 +3004,22 @@ function keepRecord() {
     // Свой лучший за день отдельно: с обычным рекордом его не сравнить
     const best = dayBest(runDay);
     if (game.score > best) { record ||= best > 0; meta.daily = { day: runDay, best: game.score }; }
+    if (game.score) countDay();
   } else if (game.score > meta.best) { record ||= meta.best > 0; meta.best = game.score; }
   meta.far = Math.max(meta.far, game.stage);
   meta.dust += game.dust - banked; banked = game.dust; // только то, что ещё не зачислено
   saveMeta();
+}
+// Серия дней. В пробе (#test) каждая партия дня считается следующим днём, чтобы не ждать месяц
+const streakDay = () => (TEST && meta.streak ? nextDay(meta.streak.day) : today());
+let counted = null;
+function countDay() {
+  if (counted === game) return;
+  counted = game;
+  const got = playDay(meta, TEST ? streakDay() : runDay);
+  if (!got) return;
+  medalQueue.push({ text: t('streakDay', got.run), dust: got.pay, icon: 'fire' });
+  for (const [, key] of got.gifts) { medalQueue.push({ text: t('giftGot', T.lookNames[key]), dust: 0, icon: 'gift' }); meta.seenLooks = false; kind = 'gift'; trying = key; }
 }
 function finish(delay) { endAt = now + delay; meta.stat.runs = (meta.stat.runs ?? 0) + 1; keepRecord(); checkMedals(); sendRun(); }
 
@@ -3504,8 +3590,9 @@ function drawEnd() {
   veil(0.78);
   const y = Math.floor((VH - 330) / 2) + 6;
   text(T.dead, CX, y, C.red, { align: 'center', scale: 2 });
-  if (runDay) text(T.daily, CX, y - 12, C.gold, { align: 'center' });
-  drawSelf(game.stage, CX, y + 64, 36, { rot: now / 1400, variant: 3 });
+  if (runDay) text(`${T.daily} - ${t('streakNow', meta.streak?.run ?? 1)}`, CX, y - 12, C.gold, { align: 'center' });
+  // Шляпе и шлему нужно место, поэтому наряженный тут поменьше
+  drawSelf(game.stage, CX, y + (meta.looks.wear ? 70 : 64), meta.looks.wear ? 25 : 36, { rot: now / 1400, variant: 3 });
   text(t('size', game.stage + 1), CX, y + 108, C.dim, { align: 'center' });
   const name = nameOf(game.stage);
   text(name, CX, y + 119, tintOf(game.stage), { align: 'center', scale: textWidth(name, 2) < 206 ? 2 : 1 });
@@ -3537,19 +3624,20 @@ function drawMenu() {
   const step = lesson(), fresh = step === 'play';
   if (!fresh) {
     // Облики открываются кнопкой рядом с астероидом и нажатием на него самого
-    button(CX + 50, cy - 10, 54, 20, T.looks, openLooks, { color: '#4a2a78' });
-    hot.push({ x: CX - 30, y: cy - 30, w: 60, h: 60, fn: openLooks });
+    button(CX + 50, cy - 10, 54, 20, T.looks, () => openLooks(), { color: '#4a2a78' });
+    hot.push({ x: CX - 30, y: cy - 30, w: 60, h: 60, fn: () => openLooks() });
     if (!meta.seenLooks && (reduced || Math.floor(now / 450) % 2)) text(T.looksNew, CX + 77, cy - 20, C.green, { align: 'center' });
   }
   playRow(y + (API ? 138 : 164), 34, T.play);
   const go = lastButton;
   if (API && !fresh) {
     // Сегодня ещё не играл - кнопка зовёт, играл - показывает свой счёт
-    const mine = dayBest(today()), side = mine ? String(mine) : T.dailyNew;
+    const run = runNow(meta.streak, streakDay()), save = run > 0 && atRisk(meta.streak, streakDay()), mine = !TEST && dayBest(today()), side = mine ? String(mine) : save ? T.streakSave : T.dailyNew;
     button(CX - 104, y + 176, 208, 23, '', () => openScores('daily'), { color: '#6b4a12' });
     icon('daily', CX - 97, y + 183);
     text(T.daily, CX - 83, y + 184, C.gold);
-    text(side, CX + 98, y + 184, mine ? '#ffffff' : Math.sin(now / 260) > -0.3 || reduced ? C.green : C.gold, { align: 'right' });
+    if (run) { const at = CX - 77 + textWidth(T.daily); icon('fire', at, y + 183); text(String(run), at + 12, y + 184, '#ffffff'); }
+    text(side, CX + 98, y + 184, mine ? '#ffffff' : Math.sin(now / 260) > -0.3 || reduced ? (save ? '#ff8a7a' : C.green) : C.gold, { align: 'right' });
   }
   let shop = null;
   if (!fresh) {
@@ -3586,7 +3674,7 @@ function drawMenu() {
 
 // ---------- улучшения ----------
 
-const INKS = { daily: ['#ffd24a', '#ffffff'], strike: ['#ffd24a', '#ffffff'], medal: ['#ffd24a', '#fff6b8'], dust: ['#4aa8f0', '#e4f7ff'], life: ['#ff4d6a', '#ffd0d8'], dash: ['#7fe3ff'], pulse: ['#b99aff', '#ffffff'], shield: ['#ff7d95', '#ffffff'], slow: ['#b99aff', '#ffffff'], hole: ['#b99aff', '#ffffff'], bait: ['#ff9a4a', '#ffffff'] };
+const INKS = { fire: ['#ff8a2a', '#ffe67a'], gift: ['#b86aff', '#ffd24a'], daily: ['#ffd24a', '#ffffff'], strike: ['#ffd24a', '#ffffff'], medal: ['#ffd24a', '#fff6b8'], dust: ['#4aa8f0', '#e4f7ff'], life: ['#ff4d6a', '#ffd0d8'], dash: ['#7fe3ff'], pulse: ['#b99aff', '#ffffff'], shield: ['#ff7d95', '#ffffff'], slow: ['#b99aff', '#ffffff'], hole: ['#b99aff', '#ffffff'], bait: ['#ff9a4a', '#ffffff'] };
 const icon = (name, x, y, k = 1, flat = null) => drawIcon(ctx, name, x, y, k, flat ? [flat, flat] : INKS[name]);
 const affordable = () => NODES.some((n) => isNear(meta.up, n) && n.price <= meta.dust);
 // Способностей можно купить несколько, а в партию берут одну, со «Вторым местом» две.
@@ -3744,16 +3832,40 @@ function drawShop() {
 // ---------- облики ----------
 
 let kind = 'paint', trying = '', shownWake = [], shownAt = null;
-function openLooks() { screen = 'looks'; clearFx(); trying = meta.looks[kind]; shownWake = []; shownAt = null; if (!meta.seenLooks) { meta.seenLooks = true; saveMeta(); } }
+function openLooks(tabTo) { screen = 'looks'; clearFx(); if (tabTo) kind = tabTo; trying = kind === 'gift' ? trying && GIFTS.some(([, k]) => k === trying) ? trying : 'helmet' : meta.looks[kind]; shownWake = []; shownAt = null; if (!meta.seenLooks) { meta.seenLooks = true; saveMeta(); } }
 function tryLook(key) {
   trying = key; shownWake = []; shownAt = null;
   if (ownsLook(meta.looks, key)) { meta.looks = { ...meta.looks, [kind]: key }; saveMeta(); } // своё надевается сразу
 }
+// Образец облика в клетке 50 на 54
+function drawLook(kind, key, a, b) {
+  if (kind === 'trail') {
+    if (key) drawWake(ctx, key, Array.from({ length: 10 }, (_, n) => ({ x: a + 7 + n * 3, y: b + 22, dx: 1, dy: 0, n, k: 0.75 - n * 0.075 })), 9);
+    drawBody(4, a + 37, b + 22, 8, { rot: 1, rim: '#dff6ff' });
+  } else drawSelf(kind === 'paint' ? 3 : 4, a + 25, b + (kind === 'wear' ? 25 : 21), kind === 'wear' ? 10 : 13, { looks: { ...noLooks(), [kind]: key }, rot: 1, rim: '#dff6ff' });
+}
+// Особые облики: их не купить, только заслужить серией дней. Нажатие надевает и снимает
+function drawGifts(x, y) {
+  const run = runNow(meta.streak, streakDay()), [slot, , need] = GIFTS.find(([, k]) => k === trying), own = ownsLook(meta.looks, trying), on = meta.looks[slot] === trying;
+  GIFTS.forEach(([kind, key, days], i) => {
+    const a = x + i * 52 + 1, b = y + 154, mine = ownsLook(meta.looks, key), worn = meta.looks[kind] === key;
+    button(a, b, 50, 54, '', () => { const again = trying === key; trying = key; shownWake = []; shownAt = null; if (mine) { meta.looks = { ...meta.looks, [kind]: worn && again ? '' : key }; saveMeta(); } }, { color: trying === key ? '#4a2a78' : C.panel });
+    drawLook(kind, key, a, b);
+    text(worn ? T.lookOn : mine ? T.lookOwn : t('giftDay', days), a + 25, b + 42, worn ? C.green : mine ? C.dim : C.gold, { align: 'center' });
+  });
+  frame(x, y + 212, 208, 50, C.panel, C.line);
+  icon('fire', x + 8, y + 219); text(t('streakNow', run), x + 21, y + 220, C.gold); text(t('streakBest', meta.streak?.best ?? 0), x + 200, y + 220, C.dim, { align: 'right' });
+  text(T.giftRule, CX, y + 234, C.text, { align: 'center' }); text(T.streakRule, CX, y + 246, C.dim, { align: 'center' });
+  text(own ? T.lookNames[trying] : t('giftNeed', T.lookNames[trying], need), CX, y + 272, C.text, { align: 'center' });
+  if (own) text(on ? T.lookWorn : T.giftOff, CX, y + 290, on ? C.green : C.dim, { align: 'center' });
+  else if (API) button(CX - 104, y + 282, 208, 24, T.daily, () => openScores('daily'), { color: '#6b4a12', ink: C.gold, primary: true });
+  button(CX - 104, y + 312, 208, 26, T.toMenu, toMenu, { primary: own || !API });
+}
 function drawLooks() {
-  const x = CX - 104, y = Math.max(2, Math.floor((VH - MIN_H) / 2)), looks = { ...meta.looks, [kind]: trying };
+  const x = CX - 104, y = Math.max(2, Math.floor((VH - MIN_H) / 2)), slot = kind === 'gift' ? GIFTS.find(([, k]) => k === trying)[0] : kind, looks = { ...meta.looks, [slot]: trying };
   text(T.looks, x, y + 3, C.gold, { scale: 2 });
   text(String(meta.dust), x + 208, y + 3, C.cyan, { scale: 2, align: 'right' }); icon('dust', x + 208 - textWidth(String(meta.dust), 2) - 22, y + 1, 2);
-  KINDS.forEach((key, i) => button(x + i * 70, y + 23, 68, 19, T.lookKinds[i], () => { kind = key; tryLook(meta.looks[key]); }, { color: kind === key ? '#4a2a78' : C.panel, ink: kind === key ? '#ffffff' : C.dim }));
+  [...KINDS, 'gift'].forEach((key, i) => button(x + i * 52 + 1, y + 23, 50, 19, T.lookKinds[i], () => { if (key === 'gift') return openLooks('gift'); kind = key; tryLook(meta.looks[key]); }, { color: kind === key ? '#4a2a78' : C.panel, ink: kind === key ? '#ffffff' : C.dim }));
   // Примерка: облик летает по кругу и по очереди показывает разные этапы
   const top = y + 46, h = 104, turn = now / 900, px = CX + Math.sin(turn) * 62, py = top + 56 + Math.sin(turn * 2) * 20;
   frame(x, top, 208, h, '#070816', C.line);
@@ -3762,13 +3874,11 @@ function drawLooks() {
   if (looks.trail) { shownWake = shownWake.filter((p) => now - p.at < TRAIL_LIFE); shownAt = addWake(shownWake, shownAt, px, py, TRAIL_STEP); drawWake(ctx, looks.trail, wakeOn(shownWake, (a, b) => [a, b]), 16); }
   drawSelf([1, 3, 4, 7, 11, 17][Math.floor(now / 1900) % 6], px, py, 16, { looks, rot: now / 1400, variant: 3, rim: '#dff6ff', vx: Math.cos(turn) * 62, vy: Math.cos(turn * 2) * 40 });
   ctx.restore();
+  if (kind === 'gift') return drawGifts(x, y);
   LOOKS[kind].forEach(([key, price], i) => {
     const w = 50, tall = 54, a = x + (i % 4) * 52 + 1, b = y + 154 + Math.floor(i / 4) * 57, own = ownsLook(meta.looks, key), on = meta.looks[kind] === key, mid = a + w / 2;
     button(a, b, w, tall, '', () => tryLook(key), { color: trying === key ? '#2c3a86' : C.panel });
-    if (kind === 'trail') {
-      if (key) drawWake(ctx, key, Array.from({ length: 10 }, (_, n) => ({ x: a + 7 + n * 3, y: b + 22, dx: 1, dy: 0, n, k: 0.75 - n * 0.075 })), 9);
-      drawBody(4, a + 37, b + 22, 8, { rot: 1, rim: '#dff6ff' });
-    } else drawSelf(kind === 'paint' ? 3 : 4, mid, b + (kind === 'wear' ? 25 : 21), kind === 'wear' ? 10 : 13, { looks: { ...noLooks(), [kind]: key }, rot: 1, rim: '#dff6ff' });
+    drawLook(kind, key, a, b);
     if (on) text(T.lookOn, mid, b + 42, C.green, { align: 'center' });
     else if (own) text(T.lookOwn, mid, b + 42, C.dim, { align: 'center' });
     else { const s = String(price), can = price <= meta.dust; text(s, mid + 5, b + 42, can ? C.cyan : C.dim, { align: 'center' }); icon('dust', Math.round(mid - textWidth(s) / 2 - 7), b + 41, 1, can ? null : C.dim); }
@@ -3933,6 +4043,19 @@ async function loadScores() {
 }
 function openScores(key) { keepRecord(); sendRun(); tab = key; screen = 'scores'; clearFx(); loadScores(); if (key === 'daily') takePass(); }
 
+// Дорожка серии: сыгранные дни зелёные, сегодняшний мигает, под ним награда
+function drawDays(y) {
+  const day = streakDay(), run = runNow(meta.streak, day), done = playedOn(meta.streak, day), next = run + 1, first = Math.max(1, next - 4);
+  icon('fire', CX - 104, y); text(t('streakNow', run), CX - 92, y + 1, C.gold);
+  const risk = run > 0 && atRisk(meta.streak, day); text(risk ? T.streakRisk : T.streakRule, CX + 104, y + 1, risk ? '#ff8a7a' : C.dim, { align: 'right' });
+  for (let i = 0; i < PAYS.length; i++) {
+    const n = first + i, x = CX - 104 + i * 30, ok = n <= run, now1 = n === next && !done, gift = GIFTS.find(([, , need]) => need === n), lit = now1 && (reduced || Math.floor(now / 400) % 2);
+    frame(x, y + 12, 28, 26, ok ? '#1d5a45' : gift ? '#33205a' : C.panel, ok ? '#48c98a' : lit ? C.gold : gift ? '#7a4ac0' : C.line);
+    text(String(n), x + 14, y + 15, ok ? '#ffffff' : now1 ? C.gold : C.dim, { align: 'center' });
+    if (gift) icon('gift', x + 10, y + 25); else text(String(payOf(n)), x + 14, y + 26, ok ? '#a4ffcc' : C.cyan, { align: 'center' });
+  }
+  hot.push({ x: CX - 104, y: y + 12, w: 208, h: 26, fn: () => openLooks('gift') });
+}
 function drawScores() {
   const y = Math.max(6, Math.floor((VH - 520) / 2)), list = lists[tab] ?? {}, foot = Math.min(VH - 62, y + 460), rowH = 17;
   const daily = tab === 'daily';
@@ -3942,7 +4065,8 @@ function drawScores() {
     text(T.dailyRule, CX, y + 23, C.text, { align: 'center' });
     text(t('dailyLeft', Math.floor(left / 60), left % 60), CX, y + 35, C.cyan, { align: 'center' });
   } else [['day', T.today], ['all', T.always]].forEach(([key, label], i) => button(CX - 104 + i * 106, y + 24, 102, 19, label, () => { tab = key; loadScores(); }, { color: tab === key ? '#1c5f86' : C.panel, ink: tab === key ? '#ffffff' : C.dim }));
-  const top = y + 50, room = Math.floor((foot - 6 - top) / rowH), rows = list.rows ?? [];
+  if (daily) drawDays(y + 47);
+  const top = y + (daily ? 89 : 50), room = Math.floor((foot - 6 - top) / rowH), rows = list.rows ?? [];
   if (!rows.length) text(list.error ? T.offline : list.rows ? T.nobody : T.loading, CX, top + 40, C.dim, { align: 'center' });
   // Свою строку показываем всегда: если она ниже видимых, ставим её последней
   const mine = list.me && !rows.slice(0, room).some((r) => r.me), shownRows = rows.slice(0, mine ? room - 1 : room).map((r, i) => ({ ...r, place: i + 1 }));
