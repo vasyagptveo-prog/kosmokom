@@ -187,9 +187,10 @@ const BOSSES = ['bull', 'thrower', 'glutton', 'ghost', 'king'];
 const BOSS_AIM = 0.95;     // столько секунд видна линия броска
 const BOSS_MARK = 1.15;    // столько секунд виден круг, где появится призрак
 const BOSS_THROW = 0.8;    // столько секунд видно, куда полетит планета
+const BOSS_BALL = 1.35;    // во столько раз планета метателя больше игрока
 const BOSS_PULL = 230;
 const BOSS_DIZZY = 2.6;    // столько секунд босс оглушён, если промахнулся: в это время в него можно врезаться
-const BOSS_FROM = 8, BOSS_EVERY = 8, BOSS_SIZE = [30, 30, 33, 28, 36], BOSS_HP = 4, BOSS_HP_MORE = 2, BOSS_STAY = 60, BOSS_WAIT = 1.5, BOSS_BITS = 4, BOSS_BURP = 10, BOSS_LIVES = 3, BOSS_SAFE = 2;
+const BOSS_FROM = 8, BOSS_EVERY = 8, BOSS_SIZE = [30, 30, 33, 28, 36], BOSS_HP = 8, BOSS_HP_MORE = 2, BOSS_HP_STEPS = 4, BOSS_HP_TREE = 3, BOSS_AIM_MIN = 0.62, BOSS_STAY = 100, BOSS_WAIT = 1.2, BOSS_CHAIN = 0.25, BOSS_HURRY = 0.8, BOSS_BITS = 4, BOSS_BURP = 10, BOSS_LIVES = 3, BOSS_SAFE = 2;
 const BOSS_DUST = 60;
 const BOSS_MOVES = { bull: ['aim', 'aim'], thrower: ['throw', 'throw'], glutton: ['pull', 'aim'], ghost: ['hide', 'hide'], king: ['aim', 'throw', 'hide', 'pull'] };
 const EDIBLE = 0.8;               // меньше этой доли твоего размера - можно собирать
@@ -243,12 +244,16 @@ function rand(g) {
   return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
 }
 const between = (g, a, b) => a + rand(g) * (b - a);
+// Партия дня: находки и события идут из своих жребиев, поэтому их порядок у всех одинаковый,
+// как бы кто ни летал. В обычной партии жребий один на всё
+const DAILY = 'day-';
+const lotOf = (g, key) => (g.lots ? g.lots[key] : g);
 const px = (g, v) => v / zoomOf(g.stage);
 
 // finds: false - партия без находок, для сравнения и проверок
 function createGame({ seed, view = { w: 216, h: 400 }, up = {}, finds = true }) {
   const g = {
-    rng: hashSeed(seed), power: powerOf(up), crackAt: 0, grownAt: -9, time: 0, nextId: 1, stage: up.start ?? 0, up: { ...up }, lives: up.life ?? 0, dust: 0, skills: skillsIn(up), waits: { dash: 0, pulse: 0, shield: 0, slow: 0, hole: 0, bait: 0 }, ram: 0, shield: 0, slow: 0, orbit: 0, hole: null, bait: null, embers: [], rush: 0, streak: 0, lastEat: -9, got: 0, total: 0, score: 0, hits: 0, charge: 0, mendAt: 0,
+    rng: hashSeed(seed), lots: seed.startsWith(DAILY) ? { find: { rng: hashSeed(seed + ':find') }, event: { rng: hashSeed(seed + ':event') } } : null, power: powerOf(up), crackAt: 0, grownAt: -9, time: 0, nextId: 1, stage: up.start ?? 0, up: { ...up }, lives: up.life ?? 0, dust: 0, skills: skillsIn(up), waits: { dash: 0, pulse: 0, shield: 0, slow: 0, hole: 0, bait: 0 }, ram: 0, shield: 0, slow: 0, orbit: 0, hole: null, bait: null, embers: [], rush: 0, streak: 0, lastEat: -9, got: 0, total: 0, score: 0, hits: 0, charge: 0, mendAt: 0,
     x: 0, y: 0, vx: 0, vy: 0, rot: 0, spin: 0.6, stones: [], cracked: false, healed: 0, safe: 0,
     things: [], over: false, view, waveEnd: 0, nextFoe: 0,
     event: null, nextEvent: EVENT_FIRST[up.often ?? 0], lastEvent: '', boss: null, met: 0, nextPrey: 0,
@@ -323,7 +328,7 @@ function happen(g, events) {
     if (g.time < g.nextEvent || g.time < g.waveEnd || g.boss || bossDue(g) >= 0) return;
     // Одно и то же не повторяется подряд, а болид не добивает треснувшего
     const list = EVENTS.filter((k) => k !== g.lastEvent && (k !== 'gold' || level(g, 'gold')) && (k !== 'parade' || g.stage > 0) && ((k !== 'bolide' && k !== 'nova') || (g.stage >= BOLIDE_FROM && !g.cracked)));
-    const kind = list[Math.floor(rand(g) * list.length)], a = rand(g) * Math.PI * 2;
+    const kind = list[Math.floor(rand(lotOf(g, 'event')) * list.length)], a = rand(g) * Math.PI * 2;
     g.lastEvent = kind;
     g.event = { kind, a, dx: cos(a), dy: sin(a), x: g.x + g.vx * 0.5, y: g.y + g.vy * 0.5, start: g.time, next: g.time, flying: false, count: 0 };
     events.push({ type: 'event', kind, many: (kind === 'comet' && level(g, 'pair') > 0) || (kind === 'double' && level(g, 'hour') > 0) });
@@ -380,22 +385,26 @@ function happen(g, events) {
 // Который босс пора выпускать, или -1. Пропущенные этапы не копят очередь
 function bossDue(g) { const n = Math.floor((g.stage - BOSS_FROM) / BOSS_EVERY); return n >= g.met ? n : -1; }
 const exposed = (b) => !b.hidden && b.safe <= 0 && b.act !== 'leave';
-const fury = (b) => Math.min(1.6, 0.9 + 0.08 * b.n);
+// С каждым боссом быстрее, а на половине сил он злится
+const fury = (b) => Math.min(2, 1.1 + 0.1 * b.n) * (b.mad ? 1.25 : 1);
+// Нападает сериями без передышки. Оглушён, только если промахнулся всю серию
+const seriesOf = (b) => 1 + (b.n > 0 ? 1 : 0) + (b.mad ? 1 : 0);
 
 function fight(g, events, pace) {
   let b = g.boss;
   if (!b) {
     const n = bossDue(g);
     if (n < 0 || g.event || g.time < g.grownAt + 2) return;
-    const a = rand(g) * Math.PI * 2, far = reachOf(g) * 1.1, hp = BOSS_HP + BOSS_HP_MORE * Math.ceil(n / 2);
+    const a = rand(g) * Math.PI * 2, far = reachOf(g) * 1.1, hp = BOSS_HP + BOSS_HP_MORE * (Math.min(BOSS_HP_STEPS, n) + Math.round(BOSS_HP_TREE * g.power)); // против прокачанного сил больше
     g.met = n + 1;
-    b = g.boss = { boss: true, n, kind: BOSSES[n % BOSSES.length], x: g.x + cos(a) * far, y: g.y + sin(a) * far, vx: 0, vy: 0, dx: 0, dy: 1, hp, max: hp, safe: 0, act: 'in', t: 4, turn: 0, age: 0, shots: 0, ate: 0, landed: false, hidden: false, r: 0, far: 0 };
+    b = g.boss = { boss: true, n, kind: BOSSES[n % BOSSES.length], x: g.x + cos(a) * far, y: g.y + sin(a) * far, vx: 0, vy: 0, dx: 0, dy: 1, hp, max: hp, safe: 0, act: 'in', t: 4, turn: 0, age: 0, left: 0, mad: false, ate: 0, landed: false, hidden: false, r: 0, far: 0 };
     // Обычные красные расступаются
     for (const e of g.things) if (e.kind === 'body' && isDanger(g, e)) { const x = e.x - g.x, y = e.y - g.y, d = hypot(x, y) || 1; e.vx = (x / d) * px(g, 170); e.vy = (y / d) * px(g, 170); }
     events.push({ type: 'boss', kind: b.kind, n });
   }
   const held = g.hole && level(g, 'hole') > 1 && hypot(b.x - g.hole.x, b.y - g.hole.y) < px(g, HOLE_REACH) ? 0.35 : 1, k = STEP * pace * held;
   b.r = px(g, BOSS_SIZE[b.n % BOSSES.length]);
+  if (!b.mad && b.hp <= b.max / 2) { b.mad = true; events.push({ type: 'bossMad', x: b.x, y: b.y }); }
   b.age += STEP; b.t -= k; b.safe = Math.max(0, b.safe - STEP);
   if (b.age > BOSS_STAY && b.act === 'rest') { b.act = 'leave'; events.push({ type: 'bossGone' }); }
   // Приманка обманывает и босса
@@ -413,10 +422,12 @@ function fight(g, events, pace) {
     // Нападает только с экрана: на телефоне он иначе бросался бы из-за края
     if (b.t <= 0 && (near || b.t < -4)) {
       const moves = BOSS_MOVES[b.kind];
-      b.act = moves[b.turn++ % moves.length]; b.shots = 0; b.ate = 0; b.landed = false;
-      b.t = b.act === 'aim' ? BOSS_AIM / Math.sqrt(fury(b)) : b.act === 'throw' ? BOSS_THROW : b.act === 'pull' ? 2.4 : 0.5;
+      const hurry = b.left > 0 ? BOSS_HURRY : 1; // внутри серии замах короче
+      if (!b.left) b.left = seriesOf(b);
+      b.act = moves[b.turn++ % moves.length]; b.ate = 0; b.landed = false;
+      b.t = b.act === 'aim' ? Math.max(BOSS_AIM_MIN, (BOSS_AIM / Math.sqrt(fury(b))) * hurry) : b.act === 'throw' ? BOSS_THROW * hurry : b.act === 'pull' ? 2.4 : 0.5;
       if (b.act === 'aim') { const lx = x + (g.bait ? 0 : g.vx * 0.35), ly = y + (g.bait ? 0 : g.vy * 0.35), l = hypot(lx, ly) || 1; b.dx = lx / l; b.dy = ly / l; b.vx = 0; b.vy = 0; b.far = Math.min(300, d * zoomOf(g.stage) + 60); }
-      if (b.act === 'throw') { b.dx = x / d; b.dy = y / d; }
+      if (b.act === 'throw') { const lx = x + (g.bait ? 0 : g.vx * 0.5), ly = y + (g.bait ? 0 : g.vy * 0.5), l = hypot(lx, ly) || 1; b.dx = lx / l; b.dy = ly / l; }
       if (b.act === 'hide') b.hidden = true;
       events.push({ type: 'bossAct', act: b.act });
     }
@@ -430,16 +441,16 @@ function fight(g, events, pace) {
     go(d < px(g, 105) ? -60 : 0);
     if (b.t <= 0) {
       // Кидает обычную планету размером с игрока туда, куда целился с самого начала: её можно разбить, отбить щитом или пропустить мимо
-      const ux = b.dx, uy = b.dy, v = px(g, 115 * Math.sqrt(fury(b))), size = radiusOf(g.stage);
+      const ux = b.dx, uy = b.dy, v = px(g, 140 * Math.sqrt(fury(b))), size = radiusOf(g.stage) * BOSS_BALL;
       g.things.push({ id: g.nextId++, kind: 'body', tier: g.stage, r: size, x: b.x + ux * (b.r + size), y: b.y + uy * (b.r + size), vx: ux * v, vy: uy * v, rot: 0, spin: 3, variant: Math.floor(rand(g) * 5), lock: 0, safe: 0, born: -9, used: false });
       events.push({ type: 'bossAct', act: 'shot' });
-      if (++b.shots < (b.n > 2 ? 2 : 1)) { b.t = BOSS_THROW; b.dx = x / d; b.dy = y / d; } else done(g, b, events);
+      done(g, b, events);
     }
   } else if (b.act === 'pull') {
     go(26);
     // Тянет слабее, чем летит игрок, поэтому уйти можно всегда
     const gx = b.x - g.x, gy = b.y - g.y, l = hypot(gx, gy) || 1;
-    if (l < px(g, BOSS_PULL) && g.shield <= 0 && g.ram <= 0) { const v = px(g, 40 + 8 * Math.min(4, b.n)) * k; g.x += (gx / l) * v; g.y += (gy / l) * v; }
+    if (l < px(g, BOSS_PULL) && g.shield <= 0 && g.ram <= 0) { const v = px(g, 46 + 6 * Math.min(4, b.n)) * k; g.x += (gx / l) * v; g.y += (gy / l) * v; }
     // Камни летят ему в пасть. Объевшись, он вернёт их обратно
     for (const e of g.things) if (e.kind === 'rock' && !e.call) { const rx = b.x - e.x, ry = b.y - e.y, q = hypot(rx, ry) || 1; if (q < b.r) { e.gone = true; b.ate++; } else if (q < px(g, BOSS_PULL)) { e.x += (rx / q) * px(g, 90) * k; e.y += (ry / q) * px(g, 90) * k; } }
     g.things = g.things.filter((e) => !e.gone);
@@ -489,14 +500,15 @@ function part(g, b, safe = 0.9) {
   const x = g.x - b.x, y = g.y - b.y, l = hypot(x, y) || 1;
   g.vx = (x / l) * px(g, 190); g.vy = (y / l) * px(g, 190); g.safe = Math.max(g.safe, safe);
 }
-// Нападение кончилось. Попал - передышка, промахнулся - оглушён
+// Нападение кончилось. Попал - передышка, промахнулся - следующее из серии, а после последнего оглушён
 function done(g, b, events) {
   if (b.landed) return rest(b);
   if (b.act === 'pull') shatter(g, b, Math.min(BOSS_BURP, BOSS_BITS + b.ate), true);
+  if (--b.left > 0) { b.act = 'rest'; b.t = BOSS_CHAIN; return; }
   b.act = 'dizzy'; b.t = BOSS_DIZZY - 0.1 * Math.min(6, b.n);
   events.push({ type: 'bossAct', act: 'dizzy', kind: b.kind });
 }
-function rest(b) { b.act = 'rest'; b.t = BOSS_WAIT - 0.08 * Math.min(6, b.n); }
+function rest(b) { b.left = 0; b.act = 'rest'; b.t = BOSS_WAIT - 0.08 * Math.min(6, b.n); }
 
 // Снимает боссу силу. После попадания он на миг неуязвим, иначе полный запас ударов решал бы всё разом
 function wound(g, n, events) {
@@ -642,7 +654,7 @@ function strike(g, dx, dy, events) {
 function take(g, events, e) {
   finish(g, events);
   if (!g.bag.length) g.bag = FINDS.filter((k) => k !== g.lastFind);
-  const key = g.lastFind = g.bag.splice(Math.floor(rand(g) * g.bag.length), 1)[0];
+  const key = g.lastFind = g.bag.splice(Math.floor(rand(lotOf(g, 'find')) * g.bag.length), 1)[0];
   g.boon = { key, t: FIND_TIME[key], max: FIND_TIME[key], tick: 0, boss: false };
   if (key === 'ring') g.ring = RING_MOST;
   if (key === 'buddy') g.buddy = { x: g.x, y: g.y, vx: 0, vy: 0, rest: 0 };
@@ -1064,7 +1076,7 @@ function grow(g, events) {
   }
 }
 
-return { STEP, sin, cos, STAGES, SUN, needOf, traitOf, UPGRADES, SKILLS, STAGE_DUST, SHIELD_TIME, PULSE_REACH, SLOW_TIME, HOLE_TIME, HOLE_REACH, BAIT_TIME, comboOf, MOON_ORBIT, MOON_SIZE, skillsIn, chargesOf, chargesReady, canUse, readyPart, slowOf, moonsOf, healNeed, SWELL, SAFE_TIME, EVENTS, TIDE_TIME, DOUBLE_TIME, NOVA_TIME, NOVA_REACH, PARADE, tideTime, paradeSize, STRIKE_NEED, COMET_DUST, GOLD_DUST, LANE_TIME, BOSSES, BOSS_AIM, BOSS_MARK, BOSS_THROW, BOSS_PULL, BOSS_DIZZY, BOSS_DUST, FINDS, FIND_TIME, has, RING_STONE, ringSpots, BUDDY_SIZE, AURA_REACH, FROST_REACH, radiusOf, screenRadius, zoomOf, createGame, isDanger, bolideTier, exposed, bulk, strikeNeed, strikesMax, canStrike, strikeable, aim, step };
+return { STEP, sin, cos, STAGES, SUN, needOf, traitOf, UPGRADES, SKILLS, STAGE_DUST, SHIELD_TIME, PULSE_REACH, SLOW_TIME, HOLE_TIME, HOLE_REACH, BAIT_TIME, comboOf, MOON_ORBIT, MOON_SIZE, skillsIn, chargesOf, chargesReady, canUse, readyPart, slowOf, moonsOf, healNeed, SWELL, SAFE_TIME, EVENTS, TIDE_TIME, DOUBLE_TIME, NOVA_TIME, NOVA_REACH, PARADE, tideTime, paradeSize, STRIKE_NEED, COMET_DUST, GOLD_DUST, LANE_TIME, BOSSES, BOSS_AIM, BOSS_MARK, BOSS_THROW, BOSS_BALL, BOSS_PULL, BOSS_DIZZY, BOSS_DUST, FINDS, FIND_TIME, has, RING_STONE, ringSpots, BUDDY_SIZE, AURA_REACH, FROST_REACH, radiusOf, screenRadius, zoomOf, DAILY, createGame, isDanger, bolideTier, exposed, bulk, strikeNeed, strikesMax, canStrike, strikeable, aim, step };
 })();
 const $medals = (() => {
 // Ачивки: за что даются и сколько приносят пыли. Счётчики копятся за все партии.
@@ -1168,7 +1180,7 @@ const $replay = (() => {
 const { createGame, step, sin, cos, UPGRADES, skillsIn } = $engine;
 
 // Меняйте номер при любой правке правил в engine.js: старые записи иначе не сойдутся
-const RULES = 18;
+const RULES = 19;
 const ANGLES = 128, POWERS = 7, RUN = 31;
 const MAX_STEPS = 60 * 60 * 60; // час игры
 const VIEW = { minW: 216, minH: 350, max: 2600, changes: 40 };
@@ -1274,7 +1286,7 @@ return { API, ask, newToken };
 })();
 const $i18n = (() => {
 // Номер версии в углу меню. Должен совпадать с package.json, за этим следит тест
-const VERSION = '0.20.1';
+const VERSION = '0.22';
 const TEXT = {
   ru: {
     title: 'КОСМОКОМ', tagline: 'ИЗ КАМЕШКА В ГАЛАКТИКУ', play: 'ИГРАТЬ', again: 'ЕЩЁ РАЗ', resume: 'ПРОДОЛЖИТЬ',
@@ -1299,8 +1311,8 @@ const TEXT = {
     parade: 'ПАРАД ПЛАНЕТ! РАЗБЕЙ ИХ ВСЕ',
     nova: 'СВЕРХНОВАЯ! УЙДИ ИЗ КРУГА',
     boss_bull: 'БЫК! УЙДИ С ЕГО ДОРОГИ', boss_thrower: 'МЕТАТЕЛЬ! БЕРЕГИСЬ ПЛАНЕТ', boss_glutton: 'ОБЖОРА! НЕ ДАЙ СЕБЯ ЗАТЯНУТЬ', boss_ghost: 'ПРИЗРАК! УЙДИ ИЗ КРУГА', boss_king: 'КОРОЛЬ! ОН УМЕЕТ ВСЁ',
-    bossHow: 'УВЕРНИСЬ, ПОТОМ ВРЕЖЬСЯ!', bossLife: 'ПОБЕДА! ПЛЮС ОДНА ЖИЗНЬ', bossDead: 'ПОБЕДА!', bossGone: 'УЛЕТЕЛ. ЕЩЁ ВСТРЕТИТЕСЬ!',
-    smashIt: 'РАЗБЕЙ!', bossOut: 'БОСС ОГЛУШЁН!', ramIt: 'ВРЕЖЬСЯ!', ramGood: 'ТАК ЕГО!',
+    bossHow: 'УВОРАЧИВАЙСЯ, ПОТОМ ВРЕЖЬСЯ!', bossLife: 'ПОБЕДА! ПЛЮС ОДНА ЖИЗНЬ', bossDead: 'ПОБЕДА!', bossGone: 'УЛЕТЕЛ. ЕЩЁ ВСТРЕТИТЕСЬ!',
+    smashIt: 'РАЗБЕЙ!', bossOut: 'БОСС ОГЛУШЁН!', bossMad: 'БОСС ЗЛИТСЯ!', ramIt: 'ВРЕЖЬСЯ!', ramGood: 'ТАК ЕГО!',
     chargedTouch: 'ЗАРЯД ГОТОВ! НАЖМИ НА КРАСНУЮ',
     chargedMouse: 'ЗАРЯД ГОТОВ! КЛИКНИ ПО КРАСНОЙ',
     noTarget: 'НЕТ КРАСНЫХ РЯДОМ',
@@ -1336,6 +1348,7 @@ const TEXT = {
       hole: ['ЧЁРНАЯ ДЫРА', 'СПОСОБНОСТЬ: СТЯГИВАЕТ КАМНИ И ОТДАЁТ ИХ ТЕБЕ', 'ЗАТЯГИВАЕТ И ЛОМАЕТ ДАЖЕ КРАСНЫХ'], bait: ['ПРИМАНКА', 'СПОСОБНОСТЬ: КРАСНЫЕ ЛЕТЯТ К НЕЙ, А НЕ К ТЕБЕ', 'ДЕРЖИТСЯ ДОЛЬШЕ, А В КОНЦЕ ВЗРЫВАЕТСЯ'],
       flood: ['ВЫСОКИЙ ПРИЛИВ', 'ПРИЛИВ ДЛИТСЯ ДОЛЬШЕ'], march: ['БОЛЬШОЙ ПАРАД', 'В ПАРАДЕ СЕМЬ ПЛАНЕТ ВМЕСТО ЧЕТЫРЁХ'], burst: ['ЩЕДРАЯ СВЕРХНОВАЯ', 'ПОСЛЕ ВЗРЫВА ОСТАЁТСЯ ВДВОЕ БОЛЬШЕ КАМНЕЙ'], hour: ['ЗОЛОТОЙ ЧАС', 'В ЗВЁЗДНЫЙ ЧАС ПЫЛЬ И ОЧКИ ВТРОЙНЕ'],
     },
+    daily: 'ПАРТИЯ ДНЯ', dailyNew: 'НОВАЯ!', dailyRule: 'ОДИН КОСМОС НА ВСЕХ, БЕЗ УЛУЧШЕНИЙ', dailyLeft: 'НОВАЯ ЧЕРЕЗ {0} Ч {1} МИН', dailyBest: 'ТВОЙ ЛУЧШИЙ СЕГОДНЯ {0}', dailyNet: 'ДЛЯ ПАРТИИ ДНЯ НУЖЕН ИНТЕРНЕТ',
     scores: 'РЕКОРДЫ', place: 'МЕСТО {0}', today: 'СЕГОДНЯ', always: 'ЗА ВСЁ ВРЕМЯ', loading: 'ЗАГРУЖАЮ...', offline: 'НЕТ СВЯЗИ С ТАБЛИЦЕЙ', nobody: 'ПОКА НИКОГО. БУДЬ ПЕРВЫМ!',
     name: 'ИМЯ: {0}', nameAsk: 'Как вас назвать в таблице?', nameNote: 'Имя увидят все. От 2 до 14 букв или цифр.', nameOk: 'Сохранить', nameNo: 'Отмена', nameBad: 'Такое имя не подойдёт, попробуйте другое', nameNet: 'Нет связи, попробуйте позже',
     oldGame: 'ИГРА ОБНОВИЛАСЬ, ОБНОВИ СТРАНИЦУ', sending: 'ОТПРАВЛЯЮ...', notSent: 'НЕ ОТПРАВЛЕНО', later: 'ОТПРАВЛЮ, КОГДА БУДЕТ СВЯЗЬ', wait: 'СЕКУНДУ...', noTicket: 'НЕТ СВЯЗИ: БЕЗ МЕСТА В ТАБЛИЦЕ', nicks: ['КОМЕТА', 'МЕТЕОР', 'ПУЛЬСАР', 'КВАЗАР', 'СПУТНИК', 'ОРБИТА'],
@@ -1368,7 +1381,7 @@ const TEXT = {
     nova: 'SUPERNOVA! LEAVE THE CIRCLE',
     boss_bull: 'THE BULL! GET OUT OF ITS WAY', boss_thrower: 'THE THROWER! DODGE ITS PLANETS', boss_glutton: 'THE GLUTTON! RESIST ITS PULL', boss_ghost: 'THE GHOST! LEAVE THE CIRCLE', boss_king: 'THE KING! IT KNOWS EVERY TRICK',
     bossHow: 'DODGE, THEN RAM IT!', bossLife: 'VICTORY! PLUS ONE LIFE', bossDead: 'VICTORY!', bossGone: 'IT GOT AWAY. SEE YOU SOON!',
-    smashIt: 'SMASH!', bossOut: 'BOSS IS STUNNED!', ramIt: 'RAM IT!', ramGood: 'NICE HIT!',
+    smashIt: 'SMASH!', bossOut: 'BOSS IS STUNNED!', bossMad: 'BOSS IS ANGRY!', ramIt: 'RAM IT!', ramGood: 'NICE HIT!',
     chargedTouch: 'CHARGED! TAP A RED PLANET',
     chargedMouse: 'CHARGED! CLICK A RED PLANET',
     noTarget: 'NO RED ONES NEARBY',
@@ -1402,6 +1415,7 @@ const TEXT = {
       hole: ['BLACK HOLE', 'ABILITY: GATHERS ROCKS AND GIVES THEM TO YOU', 'SWALLOWS AND BREAKS EVEN RED ONES'], bait: ['DECOY', 'ABILITY: RED ONES CHASE IT INSTEAD OF YOU', 'LASTS LONGER AND EXPLODES AT THE END'],
       flood: ['SPRING TIDE', 'HIGH TIDE LASTS LONGER'], march: ['GRAND PARADE', 'SEVEN PLANETS IN A PARADE INSTEAD OF FOUR'], burst: ['RICH SUPERNOVA', 'TWICE AS MANY ROCKS AFTER THE BLAST'], hour: ['GOLDEN HOUR', 'TRIPLE DUST AND SCORE IN A STAR HOUR'],
     },
+    daily: 'DAILY RUN', dailyNew: 'NEW!', dailyRule: 'ONE SPACE FOR ALL, NO UPGRADES', dailyLeft: 'NEXT ONE IN {0} H {1} MIN', dailyBest: 'YOUR BEST TODAY {0}', dailyNet: 'THE DAILY RUN NEEDS INTERNET',
     scores: 'SCORES', place: 'PLACE {0}', today: 'TODAY', always: 'ALL TIME', loading: 'LOADING...', offline: 'NO CONNECTION TO SCORES', nobody: 'NOBODY YET. BE THE FIRST!',
     name: 'NAME: {0}', nameAsk: 'What should we call you?', nameNote: 'Everyone will see it. 2 to 14 letters or digits.', nameOk: 'Save', nameNo: 'Cancel', nameBad: 'This name will not work, try another', nameNet: 'No connection, try again later',
     oldGame: 'GAME UPDATED. RELOAD THE PAGE', sending: 'SENDING...', notSent: 'NOT SENT', later: 'WILL SEND WHEN ONLINE', wait: 'ONE MOMENT...', noTicket: 'OFFLINE: NO PLACE IN SCORES', nicks: ['COMET', 'METEOR', 'PULSAR', 'QUASAR', 'ORBITER', 'NOVA'],
@@ -1864,6 +1878,7 @@ const maxOf = (up) => Math.max(...NODES.filter((n) => n.up === up).map((n) => n.
 const isOpen = (up, n) => (up[n.up] ?? 0) >= n.level;
 const isNear = (up, n) => !isOpen(up, n) && (!n.from.length || n.from.some((key) => isOpen(up, nodeOf[key])));
 const ICONS = {
+  daily: ['..b...b..', '.aaaaaaa.', 'abbbbbbba', 'aaaaaaaaa', 'a.......a', 'a...b...a', 'a..bbb..a', 'a...b...a', '.aaaaaaa.'],
   dust: ['....a....', '....a....', '...aba...', '.aabbbaa.', 'aabbbbbaa', '.aabbbaa.', '...aba...', '....a....', '....a....'],
   pull: ['aa.....aa', 'aa.....aa', 'bb.....bb', 'aa.....aa', 'aa.....aa', 'aaa...aaa', '.aaaaaaa.', '..aaaaa..', '.........'],
   start: ['....a....', '...aaa...', '..aaaaa..', '.aaaaaaa.', '...aaa...', '...aaa...', '...bbb...', '.........', '...bbb...'],
@@ -2066,6 +2081,7 @@ const sfx = {
   strike: () => { lastBreak = -1; tone(1400, 0.16, { to: 180, type: 'square', vol: 0.05 }); crunch(0.12, 0.12, 6000, 1800); crunch(0.6, 0.18, 1500, 90, 0.07); tone(110, 0.45, { to: 30, vol: 0.17, delay: 0.06 }); },
   // Босс: низкий рык при появлении, глухой удар по броне, раскат и победные ноты в конце
   boss: () => { [0, 0.32].forEach((d) => tone(note(-7), 0.42, { to: note(-9), type: 'sawtooth', vol: 0.12, delay: d })); crunch(0.9, 0.09, 700, 90, 0.1); tone(note(-5), 0.7, { to: note(-12), delay: 0.64, type: 'square', vol: 0.05 }); },
+  bossMad: () => { tone(note(-9), 0.7, { to: note(-3), type: 'sawtooth', vol: 0.13 }); crunch(0.6, 0.12, 900, 200, 0.05); tone(note(-2), 0.35, { to: note(-9), type: 'square', vol: 0.06, delay: 0.3 }); },
   bossHit: () => { crunch(0.2, 0.14, 3200, 500); tone(210, 0.22, { to: 60, type: 'square', vol: 0.07 }); },
   dizzy: () => { crunch(0.25, 0.09, 1500, 200); [9, 7, 9, 7, 5].forEach((n, i) => tone(note(n), 0.12, { delay: 0.08 + i * 0.09, type: 'triangle', vol: 0.09 })); },
   bossDead: () => { crunch(1.1, 0.18, 1600, 70); tone(90, 0.9, { to: 24, vol: 0.17 }); [5, 7, 9, 10, 12, 15].forEach((n, i) => tone(note(n), 0.3, { delay: 0.25 + i * 0.09, vol: 0.09 })); },
@@ -2182,7 +2198,7 @@ function makeMusic(ac, out = ac.destination, name = 'pixel', base = '') {
 return { TRACKS, FIGHT, CREDIT, fileOf, lengthOf, nextBar, moodOf, makeMusic };
 })();
 const $main = (() => {
-const { FIND_TIME, has, ringSpots, RING_STONE, BUDDY_SIZE, AURA_REACH, FROST_REACH, STAGES, SUN, SKILLS, exposed, BOSS_AIM, BOSS_THROW, BOSS_MARK, BOSS_PULL, needOf, radiusOf, bolideTier, COMET_DUST, GOLD_DUST, LANE_TIME, NOVA_TIME, NOVA_REACH, HOLE_TIME, HOLE_REACH, BAIT_TIME, comboOf, tideTime, DOUBLE_TIME, strikeNeed, strikesMax, canStrike, strikeable, STEP, canUse, readyPart, chargesOf, chargesReady, SHIELD_TIME, SLOW_TIME, MOON_ORBIT, MOON_SIZE, moonsOf, healNeed, createGame, step, isDanger, bulk, zoomOf } = $engine;
+const { FIND_TIME, has, ringSpots, RING_STONE, BUDDY_SIZE, AURA_REACH, FROST_REACH, STAGES, SUN, SKILLS, exposed, BOSS_AIM, BOSS_THROW, BOSS_BALL, BOSS_MARK, BOSS_PULL, needOf, radiusOf, bolideTier, COMET_DUST, GOLD_DUST, LANE_TIME, NOVA_TIME, NOVA_REACH, HOLE_TIME, HOLE_REACH, BAIT_TIME, comboOf, tideTime, DOUBLE_TIME, strikeNeed, strikesMax, canStrike, strikeable, STEP, canUse, readyPart, chargesOf, chargesReady, SHIELD_TIME, SLOW_TIME, MOON_ORBIT, MOON_SIZE, moonsOf, healNeed, createGame, step, isDanger, bulk, zoomOf } = $engine;
 const { RULES, VIEW, encode, decode, newTape, tapeStep, pack } = $replay;
 const { packSave, mergeSave, carry } = $save;
 const { MEDALS, award, watcher } = $medals;
@@ -2276,6 +2292,8 @@ let game = null, tape = null, sent = true, screen = 'menu', paused = false, zoom
 let hot = [], press = null, stick = null, floats = [], sparks = [], ghosts = [], rings = [], shake = 0, freeze = 0, flash = 0;
 let banner = null, toast = null, endAt = 0, record = false, shown = 0, moved = 0, mouse = null, touchMode = matchMedia('(pointer: coarse)').matches, popScale = 0, want = [false, false], banked = 0;
 let ticket = null, ticketAt = 0, asking = false, result = null, tab = 'day', lists = {}, sending = '', outdated = false, music = null, bolts = [], noted = null, page = 0;
+// Партия дня: pass - мир и билет на сегодня, runDay - день, за который идёт партия (пусто у обычной)
+let pass = null, passing = null, runDay = '';
 const pointer = { x: -99, y: -99 }, keys = new Set();
 addEventListener('resize', resize);
 resize();
@@ -2294,16 +2312,14 @@ async function start() {
   }
   // Мир для таблицы рекордов выдаёт сервер. Без связи играем в свой, просто без места в таблице
   const seed = ticket ?? Date.now().toString(36) + Math.random().toString(36).slice(2, 8), view = viewNow();
-  const up = upForRun();
-  game = createGame({ seed, view, up }); tape = newTape(seed, view, up);
   const offline = !ticket;
+  runDay = '';
+  begin(seed, upForRun(), view);
   sent = offline; sending = API && offline ? 'fail' : ''; result = null; ticket = null; takeTicket();
   clearFx();
   if (API && offline) banner = { text: T.noTicket, color: C.dim, until: now + 3000 };
   // Проба: localhost/#test-25 начинает сразу с 25-й галактики, с полным древом и без рекордов
-  if (JUMP) { Object.assign(game, { stage: STAGES - 2 + JUMP, things: [], waveEnd: 5 }); sent = true; sending = ''; }
-  zoom = zoomOf(game.stage); big = 1; want = [false, false]; aimed = null; noted = watcher(meta.stat); banked = 0; cam = { x: 0, y: 0 }; drift = { x: 0, y: 0 }; acc = 0; shown = 0; moved = 0; paused = false; endAt = 0; record = false; mouse = null;
-  screen = 'play';
+  if (JUMP) { Object.assign(game, { stage: STAGES - 2 + JUMP, things: [], waveEnd: 5 }); sent = true; sending = ''; zoom = zoomOf(game.stage); }
   // Подсказки о новых способностях идут одна за другой
   const fresh = game.skills.filter((key) => !meta.seenSkills[key]);
   if (fresh.length) {
@@ -2312,6 +2328,28 @@ async function start() {
     const [one, two] = fresh.map((key) => ({ text: hintOf(key, game.skills.indexOf(key)), color: C.cyan }));
     banner = { ...one, until: now + 4000, next: two };
   }
+}
+// Партия дня: мир у всех один, улучшений нет. Без сервера её не начать, мир выдаёт он
+async function startDaily() {
+  if (holding) return;
+  if (!passFresh()) {
+    const from = screen;
+    holding = true; toast = { text: T.wait, until: now + 6000 };
+    await Promise.race([takePass(), new Promise((ok) => setTimeout(ok, 6000))]);
+    holding = false; toast = null;
+    if (screen !== from) return;
+    if (!passFresh()) { toast = { text: T.dailyNet, until: now + 3000 }; return; }
+  }
+  runDay = pass.day;
+  begin(pass.seed, {}, viewNow());
+  tape.pass = pass.pass; sent = false; sending = ''; result = null;
+  clearFx();
+  banner = { text: T.daily, color: C.gold, until: now + 1800, big: true };
+}
+function begin(seed, up, view) {
+  game = createGame({ seed, view, up }); tape = newTape(seed, view, up);
+  zoom = zoomOf(game.stage); big = 1; want = [false, false]; aimed = null; noted = watcher(meta.stat); banked = 0; cam = { x: 0, y: 0 }; drift = { x: 0, y: 0 }; acc = 0; shown = 0; moved = 0; paused = false; endAt = 0; record = false; mouse = null;
+  screen = 'play';
 }
 function toMenu() { keepRecord(); sendRun(); screen = 'menu'; paused = false; clearFx(); freshen(); }
 
@@ -2481,6 +2519,10 @@ function react(events) {
       meta.rams = (meta.rams ?? 0) + 1; saveMeta();
       if (!reduced) shake = Math.max(shake, 9); flash = Math.max(flash, 0.25);
       burst(x, y, ['#ffffff', C.green, C.gold], 46, 190, 0.7); rings.push({ r: 8, to: 74, life: 1.1, color: C.green, x: e.x, y: e.y });
+    } else if (e.type === 'bossMad') {
+      // Осталась половина сил: дальше он быстрее и нападает на раз больше
+      sfx.bossMad(); if (!reduced) shake = Math.max(shake, 9); for (const to of [50, 80, 110]) rings.push({ r: 16, to, life: 1.1, color: C.red, x: e.x, y: e.y });
+      banner = { text: T.bossMad, color: C.red, until: now + 1500, big: true };
     } else if (e.type === 'bossHit') {
       sfx.bossHit(); if (!reduced) shake = Math.max(shake, 7);
       burst(x, y, [BOSS_TINT[game.boss?.kind] ?? C.red, '#ffffff', C.gold], 40, 150, 0.7); rings.push({ r: 20, to: 58, life: 1, color: '#ffffff', x: e.x, y: e.y });
@@ -2555,9 +2597,14 @@ function react(events) {
   }
 }
 // Рекорд засчитывается и тогда, когда партию бросили или закрыли страницу
+const dayBest = (day) => (meta.daily?.day === day ? meta.daily.best : 0);
 function keepRecord() {
   if (!game) return;
-  if (game.score > meta.best) { record ||= meta.best > 0; meta.best = game.score; }
+  if (runDay) {
+    // Свой лучший за день отдельно: с обычным рекордом его не сравнить
+    const best = dayBest(runDay);
+    if (game.score > best) { record ||= best > 0; meta.daily = { day: runDay, best: game.score }; }
+  } else if (game.score > meta.best) { record ||= meta.best > 0; meta.best = game.score; }
   meta.far = Math.max(meta.far, game.stage);
   meta.dust += game.dust - banked; banked = game.dust; // только то, что ещё не зачислено
   saveMeta();
@@ -2832,7 +2879,7 @@ function drawBossMark() {
     }
   } else if (b.act === 'throw') {
     // Дорожка узкая, по размеру планеты: с неё надо сойти
-    const q0 = radiusOf(game.stage) * zoom * big, far = 260, run = reduced ? 0 : (now / 5) % 26;
+    const q0 = radiusOf(game.stage) * BOSS_BALL * zoom * big, far = 260, run = reduced ? 0 : (now / 5) % 26;
     for (let d = R + run; d < far; d += 26) { ctx.globalAlpha = (blink ? 0.9 : 0.5) * (1 - (d / far) * 0.6); for (const q of [-q0, q0]) for (let i = 0; i < 3; i++) rect(x + b.dx * (d + i * 4) - b.dy * q - 1, y + b.dy * (d + i * 4) + b.dx * q - 1, 2, 2, C.red); }
   } else if (b.act === 'mark') {
     const k = clamp(1 - b.t / BOSS_MARK, 0, 1);
@@ -2879,6 +2926,14 @@ function drawBoss(ahead) {
   // Чем меньше сил, тем больше трещин. Они по краям, чтобы не закрывать лицо
   const lost = Math.ceil((1 - b.hp / b.max) * 5);
   for (let i = 0; i < lost; i++) { const q = [-0.9, 2.6, 0.5, -2.3, 1.55][i]; drawCrack(x + Math.cos(q) * r * k * 0.68, y + Math.sin(q) * r * k * 0.68, r * k * 0.36, q + 0.5, '#1a0716', '#1a0716'); }
+  // Злой босс красный и пышет жаром
+  if (b.mad && !dizzy) {
+    ctx.globalAlpha = reduced ? 0.22 : 0.18 + 0.12 * Math.sin(now / 90); sprite(bossFace(b.kind, r, wide, C.red), x, y, k);
+    for (let i = 0; i < 8; i++) { const q = (i * 0.37 + (reduced ? 0.4 : now / 700)) % 1, sx = x + (((i * 5) % 8) / 7 - 0.5) * r * 1.5 * k; ctx.globalAlpha = 0.9 * (1 - q); rect(sx - 2, y - r * k * (0.85 + q * 0.7), 3, 3, i % 2 ? C.gold : C.red); }
+    ctx.globalAlpha = 1;
+  }
+  // Сколько раз ещё нападёт до оглушения
+  if (b.left > 1 || (b.left && b.mad) || (b.left && b.n > 0)) if (!dizzy) for (let i = 0; i < b.left; i++) { const px = Math.round(x + (i - (b.left - 1) / 2) * 11), py = Math.round(Math.max(y - r * k - 17, 84)); rect(px - 4, py - 4, 8, 8, '#1a0716'); rect(px - 3, py - 3, 6, 6, i ? '#a82745' : C.red); }
   if (b.safe > 1.75) { ctx.globalAlpha = 0.75; sprite(bossFace(b.kind, r, wide, '#ffffff'), x, y, k); }
   ctx.globalAlpha = 1;
   if (dizzy) {
@@ -2898,7 +2953,7 @@ function drawBoss(ahead) {
   }
   // Метателя окружают камни, а перед броском видна планета, которая сейчас полетит
   if (b.kind === 'thrower') for (let i = 0; i < 7; i++) { const q = (i / 7) * TAU + (reduced ? 0 : now / 1100); sprite(rock(4 + (i % 3), i % 5, q), x + Math.cos(q) * r * 1.35 * k, y + Math.sin(q) * r * 1.35 * k); }
-  if (b.act === 'throw') drawBody(game.stage, x + b.dx * r * k, y + b.dy * r * k, radiusOf(game.stage) * zoom, { k: k * clamp(1 - b.t / BOSS_THROW, 0.2, 1), foe: true, rim: '#ff4d6a' });
+  if (b.act === 'throw') drawBody(game.stage, x + b.dx * r * k, y + b.dy * r * k, radiusOf(game.stage) * BOSS_BALL * zoom, { k: k * clamp(1 - b.t / BOSS_THROW, 0.2, 1), foe: true, rim: '#ff4d6a' });
 }
 // Полоска сил босса: одно деление - один удар зарядом
 function drawBossBar(y) {
@@ -3122,12 +3177,13 @@ function drawEnd() {
   veil(0.78);
   const y = Math.floor((VH - 330) / 2) + 6;
   text(T.dead, CX, y, C.red, { align: 'center', scale: 2 });
+  if (runDay) text(T.daily, CX, y - 12, C.gold, { align: 'center' });
   drawBody(game.stage, CX, y + 64, 36, { rot: now / 1400, variant: 3 });
   text(t('size', game.stage + 1), CX, y + 108, C.dim, { align: 'center' });
   const name = nameOf(game.stage);
   text(name, CX, y + 119, tintOf(game.stage), { align: 'center', scale: textWidth(name, 2) < 206 ? 2 : 1 });
   text(String(game.score), CX, y + 142, C.gold, { align: 'center', scale: 4, shadow: '#7a4b12' });
-  text(record ? T.record : t('best', meta.best), CX, y + 176, record ? C.green : C.dim, { align: 'center' });
+  text(record ? T.record : runDay ? t('dailyBest', dayBest(runDay)) : t('best', meta.best), CX, y + 176, record ? C.green : C.dim, { align: 'center' });
   text(t('stones', game.total, clock(game.time)), CX, y + 187, C.text, { align: 'center' });
   const gain = t('dust', game.dust), gw = textWidth(gain);
   text(gain, CX + 6, y + 199, C.cyan, { align: 'center' });
@@ -3140,9 +3196,9 @@ function drawEnd() {
 }
 
 function drawMenu() {
-  const y = Math.floor((VH - MIN_H) / 2), cy = y + 111, cycle = reduced ? 9 : (now / 420) % 17, n = Math.floor(cycle), spin = now / 1600;
-  text(T.title, CX, y + 22, C.gold, { scale: 4, align: 'center', shadow: '#7a4b12' });
-  text(T.tagline, CX, y + 58, C.dim, { align: 'center' });
+  const y = Math.floor((VH - MIN_H) / 2), cy = y + (API ? 95 : 111), cycle = reduced ? 9 : (now / 420) % 17, n = Math.floor(cycle), spin = now / 1600;
+  text(T.title, CX, y + (API ? 8 : 22), C.gold, { scale: 4, align: 'center', shadow: '#7a4b12' });
+  text(T.tagline, CX, y + (API ? 44 : 58), C.dim, { align: 'center' });
   // Заставка показывает суть игры: камни впитываются, и астероид растёт
   for (let i = 0; i < 14; i++) dots(CX, cy, 60 + i * 5, 3, '#1c2450', i * 1.3 + now / 6000);
   for (let i = n; i < n + 3; i++) {
@@ -3150,7 +3206,15 @@ function drawMenu() {
     if (i < 16) sprite(rock(5 + (i * 3) % 4, i % 5, a + spin), CX + Math.cos(a) * d, cy + Math.sin(a) * d * 0.8);
   }
   drawBody(1, CX, cy, 15 + Math.min(15, n), { rot: spin, rim: '#dff6ff' });
-  playRow(y + 164, 34, T.play);
+  playRow(y + (API ? 138 : 164), 34, T.play);
+  if (API) {
+    // Сегодня ещё не играл - кнопка зовёт, играл - показывает свой счёт
+    const mine = dayBest(today()), side = mine ? String(mine) : T.dailyNew;
+    button(CX - 104, y + 176, 208, 23, '', () => openScores('daily'), { color: '#6b4a12' });
+    icon('daily', CX - 97, y + 183);
+    text(T.daily, CX - 83, y + 184, C.gold);
+    text(side, CX + 98, y + 184, mine ? '#ffffff' : Math.sin(now / 260) > -0.3 || reduced ? C.green : C.gold, { align: 'right' });
+  }
   twoButtons(y + 203);
   button(CX - 104, y + 228, 102, 20, '', () => { page = 0; screen = 'medals'; clearFx(); }, { color: C.panel });
   const label = `${T.medalsTitle} ${meta.medals.length}/${MEDALS.length}`;
@@ -3178,7 +3242,7 @@ function drawMenu() {
 
 // ---------- улучшения ----------
 
-const INKS = { strike: ['#ffd24a', '#ffffff'], medal: ['#ffd24a', '#fff6b8'], dust: ['#4aa8f0', '#e4f7ff'], life: ['#ff4d6a', '#ffd0d8'], dash: ['#7fe3ff'], pulse: ['#b99aff', '#ffffff'], shield: ['#ff7d95', '#ffffff'], slow: ['#b99aff', '#ffffff'], hole: ['#b99aff', '#ffffff'], bait: ['#ff9a4a', '#ffffff'] };
+const INKS = { daily: ['#ffd24a', '#ffffff'], strike: ['#ffd24a', '#ffffff'], medal: ['#ffd24a', '#fff6b8'], dust: ['#4aa8f0', '#e4f7ff'], life: ['#ff4d6a', '#ffd0d8'], dash: ['#7fe3ff'], pulse: ['#b99aff', '#ffffff'], shield: ['#ff7d95', '#ffffff'], slow: ['#b99aff', '#ffffff'], hole: ['#b99aff', '#ffffff'], bait: ['#ff9a4a', '#ffffff'] };
 const icon = (name, x, y, k = 1, flat = null) => drawIcon(ctx, name, x, y, k, flat ? [flat, flat] : INKS[name]);
 const affordable = () => NODES.some((n) => isNear(meta.up, n) && n.price <= meta.dust);
 // Способностей можно купить несколько, а в партию берут одну, со «Вторым местом» две.
@@ -3216,6 +3280,8 @@ function skillButton(key, x, y, w, h, fn) {
 }
 // Кнопка игры в меню и после партии. Рядом можно сменить способность одним нажатием
 function playRow(y, h, label) {
+  // В партии дня способностей нет, и «Ещё раз» начинает её же
+  if (screen === 'end' && runDay) return button(CX - 80, y, 160, h, label, startDaily, { color: C.go, primary: true, scale: 2 });
   const have = owned(), list = have.length > 1 ? picked() : [], side = list.length * 32;
   list.forEach((key, i) => skillButton(key, CX - 104 + i * 32, y, 28, h, () => {
     const rest = have.filter((q) => q === key || !list.includes(q));
@@ -3235,7 +3301,7 @@ function twoButtons(y) {
   shopButton(CX - 104, y, 102);
   // После партии на кнопке сразу видно место за сегодня
   const place = screen === 'end' && result?.day?.place, label = place ? t('place', place) : screen === 'end' && sending ? (sending === 'busy' ? T.sending : T.notSent) : T.scores;
-  button(CX + 2, y, 102, 22, label, () => openScores(place ? 'day' : tab), { color: place ? '#6b4a12' : C.panel2, ink: C.gold });
+  button(CX + 2, y, 102, 22, label, () => openScores(screen === 'end' && runDay ? 'daily' : place || tab === 'daily' ? 'day' : tab), { color: place ? '#6b4a12' : C.panel2, ink: C.gold });
 }
 // ---------- древо ----------
 
@@ -3366,7 +3432,8 @@ function drawHow() {
 const LINK = location.protocol === 'https:' || location.hostname.startsWith('xn--') ? (location.origin + location.pathname).replace('xn--e1ajghbqdgc4g.xn--p1ai', 'космотесты.рф').replace(/(index\.html)?$/, '') : '';
 function shareText() {
   const name = nameOf(game.stage), done = Math.min(STAGES, game.stage + 1);
-  return `☄️ ${T.shareTitle}: ${name[0] + name.slice(1).toLowerCase()} ${'🟩'.repeat(done)}${'⬛'.repeat(STAGES - done)}\n⭐ ${game.score} · ⏱ ${clock(game.time)}${LINK && '\n' + LINK}`;
+  const title = runDay ? `${T.daily} ${runDay.slice(8)}.${runDay.slice(5, 7)}` : T.shareTitle;
+  return `☄️ ${title}: ${name[0] + name.slice(1).toLowerCase()} ${'🟩'.repeat(done)}${'⬛'.repeat(STAGES - done)}\n⭐ ${game.score} · ⏱ ${clock(game.time)}${LINK && '\n' + LINK}`;
 }
 async function share() {
   const body = shareText();
@@ -3394,6 +3461,18 @@ async function takeTicket() {
   if (token !== meta.token) return takeTicket(); // пока ждали, прогресс переехал и ключ сменился
   if (r.seed) { ticket = r.seed; ticketAt = Date.now(); if (r.rules > RULES) { outdated = true; freshen(); } } else setTimeout(takeTicket, 8000);
 }
+// Мир дня и личный билет к нему. Одного билета хватает на все попытки за день
+// Сверяем со своими часами в миг выдачи: они могут врать, а день считает сервер
+const passFresh = () => !!pass && pass.got === today();
+function takePass() {
+  if (!API || passFresh()) return Promise.resolve();
+  passing ??= (async () => {
+    const token = player().token, r = await ask({ do: 'ticket', daily: true, token });
+    passing = null;
+    if (r.pass && token === meta.token) pass = { ...r, got: today() };
+  })();
+  return passing;
+}
 // Вышла новая версия: страница обновится сама, но только в меню и один раз
 function freshen() {
   if (!outdated || screen !== 'menu' || sending === 'busy' || document.querySelector('form')) return;
@@ -3402,13 +3481,14 @@ function freshen() {
   location.reload();
 }
 const today = () => new Date(Date.now() + 3 * 3600e3).toISOString().slice(0, 10); // день таблицы меняется в полночь по Москве
+const boxOf = (body) => (body.daily ? 'unsentDaily' : 'unsent'); // неотправленные партии лежат порознь
 // Запись лежит в браузере, пока сервер её не примет: связь может пропасть, а вкладку могут закрыть
 function keepRun() {
   // Слабее своего результата за сегодня не отправляем: место от него не изменится
-  if (sent || !API || !game || !game.score || (meta.sent && meta.sent.day === today() && meta.sent.score >= game.score)) return null;
-  const score = game.score, day = today(), body = { do: 'submit', rules: RULES, ...player(), seed: tape.seed, up: tape.up, view: tape.view, views: tape.views, log: pack(tape.runs), score };
-  const old = store.get('unsent');
-  if (!old || old.day !== day || old.body.score < score) store.set('unsent', { body, day });
+  if (sent || !API || !game || !game.score || (meta[runDay ? 'sentDaily' : 'sent']?.day === (runDay || today()) && meta[runDay ? 'sentDaily' : 'sent'].score >= game.score)) return null;
+  const score = game.score, day = runDay || today(), body = { do: 'submit', ...(runDay && { daily: true, pass: tape.pass }), rules: RULES, ...player(), seed: tape.seed, up: tape.up, view: tape.view, views: tape.views, log: pack(tape.runs), score };
+  const box = boxOf(body), old = store.get(box);
+  if (!old || old.day !== day || old.body.score < score) store.set(box, { body, day });
   return { body, day };
 }
 async function sendRun() {
@@ -3429,29 +3509,40 @@ async function sendRun() {
 async function deliver(body, day) {
   const r = await ask(body, 60000);
   if (r.error === 'net' || r.error === 'server') return r;
-  if (store.get('unsent')?.body.seed === body.seed) store.set('unsent', null);
-  if (!r.error) { if (!(meta.sent?.day === day && meta.sent.score >= body.score)) meta.sent = { day, score: body.score }; saveMeta(); lists = {}; }
+  // Мир дня общий для всех попыток, поэтому сверяем и счёт: лучшую не выбрасываем
+  const box = boxOf(body), kept = store.get(box), key = body.daily ? 'sentDaily' : 'sent';
+  if (kept?.body.seed === body.seed && kept.body.score <= body.score) store.set(box, null);
+  if (!r.error) { if (!(meta[key]?.day === day && meta[key].score >= body.score)) meta[key] = { day, score: body.score }; saveMeta(); lists = {}; }
   return r;
 }
 // То, что не ушло в прошлый раз, отправляем при запуске и при возвращении на страницу
 let resending = false;
 async function resend() {
-  const old = store.get('unsent');
-  if (!API || !old || resending || sending === 'busy' || (screen === 'play' && !sent && old.body.seed === tape.seed)) return; // эта партия ещё идёт
-  resending = true; await deliver(old.body, old.day); resending = false;
+  if (!API || resending || sending === 'busy') return;
+  resending = true;
+  for (const box of ['unsent', 'unsentDaily']) {
+    const old = store.get(box);
+    if (old && !(screen === 'play' && !sent && old.body.seed === tape.seed)) await deliver(old.body, old.day); // иначе эта партия ещё идёт
+  }
+  resending = false;
 }
 async function loadScores() {
   const key = tab;
   lists[key] = { ...lists[key], busy: true };
-  const r = await ask({ do: 'top', token: player().token, board: key });
+  const r = await ask({ do: 'top', token: player().token, ...(key === 'daily' ? { daily: true, board: 'day' } : { board: key }) });
   lists[key] = r.error ? { error: true } : r;
 }
-function openScores(key) { keepRecord(); sendRun(); tab = key; screen = 'scores'; clearFx(); loadScores(); }
+function openScores(key) { keepRecord(); sendRun(); tab = key; screen = 'scores'; clearFx(); loadScores(); if (key === 'daily') takePass(); }
 
 function drawScores() {
   const y = Math.max(6, Math.floor((VH - 520) / 2)), list = lists[tab] ?? {}, foot = Math.min(VH - 62, y + 460), rowH = 17;
-  text(T.scores, CX, y + 2, C.gold, { align: 'center', scale: 2 });
-  [['day', T.today], ['all', T.always]].forEach(([key, label], i) => button(CX - 104 + i * 106, y + 24, 102, 19, label, () => { tab = key; loadScores(); }, { color: tab === key ? '#1c5f86' : C.panel, ink: tab === key ? '#ffffff' : C.dim }));
+  const daily = tab === 'daily';
+  text(daily ? T.daily : T.scores, CX, y + 2, C.gold, { align: 'center', scale: 2 });
+  if (daily) {
+    const left = Math.max(1, Math.ceil((86400e3 - ((Date.now() + 3 * 3600e3) % 86400e3)) / 60e3));
+    text(T.dailyRule, CX, y + 23, C.text, { align: 'center' });
+    text(t('dailyLeft', Math.floor(left / 60), left % 60), CX, y + 35, C.cyan, { align: 'center' });
+  } else [['day', T.today], ['all', T.always]].forEach(([key, label], i) => button(CX - 104 + i * 106, y + 24, 102, 19, label, () => { tab = key; loadScores(); }, { color: tab === key ? '#1c5f86' : C.panel, ink: tab === key ? '#ffffff' : C.dim }));
   const top = y + 50, room = Math.floor((foot - 6 - top) / rowH), rows = list.rows ?? [];
   if (!rows.length) text(list.error ? T.offline : list.rows ? T.nobody : T.loading, CX, top + 40, C.dim, { align: 'center' });
   // Свою строку показываем всегда: если она ниже видимых, ставим её последней
@@ -3466,7 +3557,7 @@ function drawScores() {
     text(String(r.score), CX + 100, ry + 5, C.gold, { align: 'right' });
   });
   button(CX - 104, foot, 208, 19, t('name', meta.name), editName, { color: C.panel, ink: C.cyan });
-  button(CX - 104, foot + 23, 134, 32, T.play, start, { color: C.go, primary: true, scale: 2 });
+  button(CX - 104, foot + 23, 134, 32, T.play, daily ? startDaily : start, { color: C.go, primary: true, scale: 2 });
   button(CX + 35, foot + 23, 69, 32, T.toMenu, toMenu);
 }
 
@@ -3519,7 +3610,7 @@ function moveProgress() {
     if (!next) { fail(r.error === 'net' || r.error === 'server' ? T.moveNet : T.moveBad); input.focus(); return; }
     Object.assign(meta, next); checkMedals(); saveMeta();
     // Билет выдан прежнему ключу, а таблица теперь должна узнавать игрока по новому
-    ticket = null; lists = {}; result = null; takeTicket();
+    ticket = null; pass = null; meta.sentDaily = null; saveMeta(); lists = {}; result = null; takeTicket();
     close(); sfx.buy(); toast = { text: T.moved, until: now + 3000 };
   };
   document.body.append(form);
@@ -3670,7 +3761,7 @@ addEventListener('focus', () => { if (ticket && Date.now() - ticketAt > 24 * 360
 // Доступ для проверки в браузере: открыть страницу с #debug
 if (location.hash.includes('debug')) window.debug = {
   get game() { return game; }, get screen() { return screen; }, get paused() { return paused; }, get hot() { return hot; }, get view() { return { VW, VH, S, zoom }; }, get drift() { return drift; },
-  get ticket() { return ticket; }, get tape() { return tape; }, get result() { return result; }, get lists() { return lists; },
+  get ticket() { return ticket; }, get tape() { return tape; }, get result() { return result; }, get pass() { return pass; }, get runDay() { return runDay; }, get lists() { return lists; },
   get sending() { return sending; }, meta, nodeAt, treeLayout, get chosen() { return chosen; }, picked, upForRun, step, react, isDanger, zoomOf, shareText, keys,
 };
 
