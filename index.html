@@ -1286,7 +1286,7 @@ return { API, ask, newToken };
 })();
 const $i18n = (() => {
 // Номер версии в углу меню. Должен совпадать с package.json, за этим следит тест
-const VERSION = '0.22';
+const VERSION = '0.23';
 const TEXT = {
   ru: {
     title: 'КОСМОКОМ', tagline: 'ИЗ КАМЕШКА В ГАЛАКТИКУ', play: 'ИГРАТЬ', again: 'ЕЩЁ РАЗ', resume: 'ПРОДОЛЖИТЬ',
@@ -1620,6 +1620,96 @@ const FORMS = [
 ];
 
 return { FORMS };
+})();
+const $food = (() => {
+// Мелкая еда после чёрной дыры. У каждого этапа своя: на экране она вся одинаковая,
+// чтобы не было каши, а с ростом меняется. Красного и тёмного здесь нет: это цвета опасности.
+// Рисунок возвращает номер краски от 0 (тень) до 3 (блик), свой цвет строкой или null - мимо.
+const TAU = Math.PI * 2, { sin, cos, abs, floor, hypot, atan2, max } = Math;
+const turned = (x, y, t) => [x * cos(t) + y * sin(t), y * cos(t) - x * sin(t)];
+// Шар со светом слева сверху
+const ball = (x, y) => { const q = hypot(x, y); if (q > 1) return null; const l = -x * 0.55 - y * 0.65 + (1 - q) * 0.5; return l > 0.72 ? 3 : l > 0.12 ? 2 : l > -0.42 ? 1 : 0; };
+const at = (x, y, cx, cy, r) => ball((x - cx) / r, (y - cy) / r);
+
+const GOLD = ['#b8620f', '#ff9f1e', '#ffd84a', '#fff6b8'], BLUE = ['#2b5fc0', '#5fa4ff', '#a5dcff', '#ffffff'], PINK = ['#a03c94', '#ee7ccc', '#ffb8e6', '#ffffff'];
+const MINT = ['#1c8a78', '#46d0aa', '#a0ffdc', '#ffffff'], VIOLET = ['#5b45c0', '#9a86ff', '#cfc4ff', '#ffffff'], SAND = ['#9a6a3a', '#d9a860', '#f6dfaa', '#fffbe6'], SILVER = ['#6a7390', '#a8b2cc', '#dfe6f6', '#ffffff'];
+const ROUND = [GOLD, BLUE, SAND, MINT, PINK, VIOLET, SILVER];
+
+const LOOKS = [
+  // Голубая звезда с белым поясом
+  [BLUE, (x, y, t) => { const [u, v] = turned(x, y, 0.5 + sin(t) * 0.3); return hypot(x, y) > 1 ? null : abs(v) < 0.2 && abs(u) < 0.95 ? 3 : ball(x, y); }],
+  // Планета с кольцом
+  [SAND, (x, y) => { const v = (y - x * 0.35) / 0.34, d = hypot(x, v), b = at(x, y, 0, 0, 0.68); return d > 0.86 && d < 1.2 && (b === null || v > 0) ? 3 : b; }],
+  // Кристалл льда
+  [MINT, (x, y, t) => { const [u, v] = turned(x, y, t); return abs(u) / 0.68 + abs(v) > 1.05 ? null : abs(u) < 0.13 ? 3 : u < 0 ? 2 : v < 0 ? 1 : 0; }],
+  // Двойная звезда: жёлтая и голубая кружат рядом
+  [GOLD, (x, y, t) => { const a = cos(t) * 0.48, b = sin(t) * 0.48, s = at(x, y, -a, -b, 0.5), g = at(x, y, a, b, 0.62); return g ?? (s === null ? null : BLUE[s]); }],
+  // Розовое облачко
+  [PINK, (x, y, t) => { let best = null; for (let i = 0; i < 4; i++) { const a = i * TAU / 4 + t, b = at(x, y, cos(a) * 0.46, sin(a) * 0.4, 0.54); if (b !== null) best = max(best ?? 0, b); } return best; }],
+  // Цветок
+  [GOLD, (x, y, t) => { const q = hypot(x, y), a = atan2(y, x) - t; return q < 0.34 ? 0 : q > 0.72 + 0.34 * cos(a * 5) ? null : q < 0.62 ? 2 : 3; }],
+  // Маленькая светлая галактика
+  [VIOLET, (x, y, t) => { const q = hypot(x, y); return q > 1 ? null : q < 0.32 ? 3 : cos(atan2(y, x) * 2 - q * 5 - t * 2) > 0 ? 2 : q > 0.88 ? null : 1; }],
+  // Искра с четырьмя лучами
+  [GOLD, (x, y, t) => { const [u, v] = turned(x, y, sin(t) * 0.25), k = Math.sqrt(abs(u) / 1.15) + Math.sqrt(abs(v) / 1.15); return k > 1.04 ? null : k < 0.72 ? 3 : 2; }],
+  // Полумесяц
+  [SILVER, (x, y, t) => { const [u, v] = turned(x, y, sin(t) * 0.35); return hypot(u - 0.42, v + 0.12) < 0.74 ? null : ball(x, y); }],
+  // Огненное колечко
+  [GOLD, (x, y, t) => { const q = hypot(x, y); return q > 1 || q < 0.46 ? null : cos(atan2(y, x) - t) > 0.55 ? 3 : q > 0.84 ? 1 : 2; }],
+  // Пузырь
+  [MINT, (x, y) => { const q = hypot(x, y); return q > 1 ? null : q > 0.76 ? 2 : hypot(x + 0.36, y + 0.36) < 0.26 ? 3 : '#17584f'; }],
+  // Пульсар: шар и два луча
+  [BLUE, (x, y, t) => { const [u, v] = turned(x, y, t); return at(x, y, 0, 0, 0.62) ?? (abs(v) < 0.16 && abs(u) < 1.2 ? 3 : null); }],
+  // Огранённый камень
+  [PINK, (x, y, t) => { const [u, v] = turned(x, y, t), e = max(abs(u), abs(u) * 0.5 + abs(v) * 0.87); return e > 0.94 ? null : e < 0.46 ? 3 : v < -0.1 ? 2 : u > 0 ? 0 : 1; }],
+  // Шар из двух половинок
+  [SAND, (x, y, t) => { const b = ball(x, y); return b === null ? null : turned(x, y, t)[0] > 0 ? b : VIOLET[b]; }],
+  // Звезда с пятью лучами
+  [GOLD, (x, y, t) => { const [u, v] = turned(x, y, sin(t) * 0.4), q = hypot(u, v), a = ((atan2(u, -v) / TAU * 5) % 1 + 1.5) % 1 - 0.5; return q > 1.12 - abs(a) * 1.25 ? null : q < 0.4 ? 3 : u < 0 ? 2 : 1; }],
+];
+// Шуточные этапы после бесконечности едят по-настоящему
+const JOKES = [
+  // Пончик
+  [PINK, (x, y, t) => { const q = hypot(x, y), a = atan2(y, x) - t; return q > 1 || q < 0.34 ? null : q > 0.84 ? '#d9a860' : sin(a * 7) > 0.72 && q > 0.52 && q < 0.74 ? '#fff6b8' : 1; }],
+  // Печенье с шоколадом
+  [SAND, (x, y, t) => { if (hypot(x, y) > 1) return null; for (let i = 0; i < 4; i++) { const a = i * 1.7 + t, f = i ? 0.55 : 0; if (hypot(x - cos(a) * f, y - sin(a) * f) < 0.23) return '#5a3420'; } return ball(x, y); }],
+  // Конфета в обёртке
+  [MINT, (x, y, t) => { const [u, v] = turned(x, y, 0.5 + sin(t) * 0.3); return hypot(u, v) < 0.62 ? (sin(u * 9 + v * 4) > 0 ? 3 : 1) : abs(u) > 0.5 && abs(u) < 1.15 && abs(v) < (abs(u) - 0.35) * 0.75 ? 2 : null; }],
+  // Яичница
+  [GOLD, (x, y, t) => { const q = hypot(x, y); return q > 0.92 + 0.12 * sin(atan2(y, x) * 3 - t) ? null : at(x, y, 0.05, 0, 0.44) ?? '#f4f6ff'; }],
+  // Кусок сыра
+  [GOLD, (x, y, t) => { const [u, v] = turned(x, y, sin(t) * 0.3); if (v > 0.62 || v < -0.62 || u < -1 + (v + 0.62) * 0 || u > 1 || v < -0.62 + (u + 1) * 0.3) return null; return hypot(u + 0.4, v - 0.12) < 0.24 || hypot(u - 0.4, v - 0.3) < 0.2 ? 1 : v < -0.32 + (u + 1) * 0.3 ? 3 : 2; }],
+  // Монета
+  [GOLD, (x, y, t) => { const k = 0.3 + 0.7 * abs(cos(t)), u = x / k, q = hypot(u, y); return q > 1 ? null : q > 0.78 ? 1 : abs(u) < 0.2 && abs(y) < 0.5 ? 0 : x < -0.1 ? 3 : 2; }],
+];
+
+const FOOD_FROM = 11;      // на чёрной дыре ещё солнца, с галактики всё своё
+const FRAMES = 16, cache = new Map();
+
+// Что едят на этом этапе: рисунок и краски. Второй круг идёт в других красках
+function foodOn(stage, jokesFrom) {
+  if (stage >= jokesFrom) return { id: 1000 + (stage - jokesFrom) % JOKES.length, paint: JOKES[(stage - jokesFrom) % JOKES.length][1], pal: JOKES[(stage - jokesFrom) % JOKES.length][0] };
+  const n = stage - FOOD_FROM, i = n % LOOKS.length, lap = floor(n / LOOKS.length), [own, paint] = LOOKS[i];
+  return { id: lap * 100 + i, paint, pal: lap ? ROUND[(ROUND.indexOf(own) + lap * 3) % ROUND.length] : own };
+}
+
+function food(stage, jokesFrom, r, rot) {
+  const frame = ((floor((rot / TAU) * FRAMES) % FRAMES) + FRAMES) % FRAMES, { id, paint, pal } = foodOn(stage, jokesFrom), key = id * 10000 + r * 100 + frame;
+  let img = cache.get(key);
+  if (img) return img;
+  const half = Math.ceil(r * 1.2) + 1, size = half * 2, t = (frame / FRAMES) * TAU;
+  img = document.createElement('canvas'); img.width = img.height = size;
+  const c = img.getContext('2d');
+  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+    const v = paint((x + 0.5 - half) / r, (y + 0.5 - half) / r, t);
+    if (v === null || v === undefined) continue;
+    c.fillStyle = typeof v === 'string' ? v : pal[v]; c.fillRect(x, y, 1, 1);
+  }
+  cache.set(key, img);
+  return img;
+}
+
+return { FOOD_FROM, foodOn, food };
 })();
 const $planets = (() => {
 // Планеты рисуются кодом: текстура натягивается на шар, вращается и
@@ -2207,6 +2297,7 @@ const { TEXT, VERSION } = $i18n;
 const { drawText, textWidth, wrapText } = $font;
 const { planet, silhouette, FRAMES, FOE_GALAXY, FORM } = $planets;
 const { FORMS } = $forms;
+const { FOOD_FROM, food } = $food;
 const { rock, ROCK_COLOR, GOLD_ROCK } = $rocks;
 const { bossFace, BOSS_TINT, EYES } = $bosses;
 const { NODES, BRANCH, SPAN, nodeOf, maxOf, isOpen, isNear, placeOf, radiusOfNode, drawTree, drawIcon } = $tree;
@@ -2232,7 +2323,7 @@ const JOKES = STAGES + FORMS.length - 12, grownText = (tier) => (tier < JOKES ? 
 const SKY = [['#070816', '#232b57', '#3d4a86', '#7f95d6'], ['#0f0719', '#3a2257', '#663d86', '#bb8fe0'], ['#04121a', '#15394a', '#286378', '#7fd0d6'], ['#0a0813', '#33264a', '#6a4a80', '#e0a0d0'], ['#06140e', '#1c4434', '#357258', '#90dcb0'], ['#14100a', '#443a20', '#786738', '#e0cc8f'], ['#0b0b10', '#33333f', '#666678', '#d0d0e0']];
 const skyNow = () => (screen === 'play' || screen === 'end') && game.stage >= STAGES ? SKY[1 + Math.floor((game.stage - STAGES) / 4) % (SKY.length - 1)] : SKY[0];
 // Еда растёт вместе с игроком: сначала камни, потом планеты, потом звёзды.
-// Звёзды все одинаковые: золотое можно есть, тёмное с красной каймой опасно
+// С галактики у каждого этапа своя еда (food.js), на экране она вся одного вида
 const foodLook = (stage, variant) => (stage < SUN ? null : stage < 10 ? [1, 3, 4, 6, 7] : [10, 10, 10, 10, 10])?.[variant] ?? null;
 
 // ---------- сохранения ----------
@@ -2437,6 +2528,7 @@ function drawBody(tier, x, y, r, { k = 1, rot = 0, variant = 0, rim = null, foe 
 }
 
 function drawFood(stage, variant, x, y, r, k, rot) {
+  if (stage >= FOOD_FROM) return sprite(food(stage, JOKES, r, rot), x, y, k);
   const lv = foodLook(stage, variant);
   sprite(lv === null ? rock(r, variant, rot) : planet(lv, r, (rot / TAU) * FRAMES), x, y, k);
 }
