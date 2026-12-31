@@ -1274,7 +1274,7 @@ return { API, ask, newToken };
 })();
 const $i18n = (() => {
 // Номер версии в углу меню. Должен совпадать с package.json, за этим следит тест
-const VERSION = '0.20';
+const VERSION = '0.20.1';
 const TEXT = {
   ru: {
     title: 'КОСМОКОМ', tagline: 'ИЗ КАМЕШКА В ГАЛАКТИКУ', play: 'ИГРАТЬ', again: 'ЕЩЁ РАЗ', resume: 'ПРОДОЛЖИТЬ',
@@ -1290,7 +1290,7 @@ const TEXT = {
     traits: ['НО ЭТО ТОЛЬКО НАЧАЛО!', 'ТВОЁ ПРИТЯЖЕНИЕ СТАЛО СИЛЬНЕЕ', 'ТЫ СТАЛ БЫСТРЕЕ', 'ВСЁ МЕЛКОЕ ЛЕТИТ К ТЕБЕ', 'НО И ЭТО НЕ КОНЕЦ!'],
     forms: ['СИГАРА','СОМБРЕРО','ВОДОВОРОТ','ЧЁРНЫЙ ГЛАЗ','ПОДСОЛНУХ','АНДРОМЕДА','ВЕРТУШКА','АНТЕННЫ','КОЛЕСО ТЕЛЕГИ','ГОЛОВАСТИК','МЕССЬЕ 87','АЛКИОНЕЙ','ДВОЙНАЯ ГАЛАКТИКА','КВАЗАР','СКОПЛЕНИЕ ГАЛАКТИК','СВЕРХСКОПЛЕНИЕ','ВЕЛИКАЯ СТЕНА','КОСМИЧЕСКАЯ ПАУТИНА','ТЁМНАЯ МАТЕРИЯ','ТЁМНАЯ ЭНЕРГИЯ','ВСЕЛЕННАЯ','ЧЕРВОТОЧИНА','ЗЕРКАЛЬНЫЙ МИР','МУЛЬТИВСЕЛЕННАЯ','БОЛЬШОЙ ВЗРЫВ','НАЧАЛО ВРЕМЕНИ','ПЕТЛЯ ВРЕМЕНИ','СУПЕРСТРУНА','ПЯТОЕ ИЗМЕРЕНИЕ','ДЕСЯТОЕ ИЗМЕРЕНИЕ','СЕРДЦЕ ПУСТОТЫ','ПОЖИРАТЕЛЬ МИРОВ','ТВОРЕЦ МИРОВ','АБСОЛЮТ','ВЕЧНОСТЬ','БЕСКОНЕЧНОСТЬ','БЕСКОНЕЧНОСТЬ ПЛЮС ОДИН','ДАЛЬШЕ НЕКУДА','НЕТ, ЕСТЬ КУДА','БОЛЬШЕ ВСЕГО','ЕЩЁ БОЛЬШЕ','СЛИШКОМ БОЛЬШОЙ','НЕ ВЛЕЗАЮ В ЭКРАН','ФИЗИКИ В ШОКЕ','КОСМОС ПРОСИТ ПОЩАДЫ','ТУТ БЫЛ ТЫ','АВТОР НЕ ОЖИДАЛ','ТОЧНО КОНЕЦ'],
     medals: {'rocks1':['ПЕРВЫЕ КРОХИ','СОБЕРИ 200 КАМНЕЙ'],'rocks2':['КОЛЛЕКЦИОНЕР','СОБЕРИ 3000 КАМНЕЙ'],'rocks3':['ПЫЛЕСОС','СОБЕРИ 20000 КАМНЕЙ'],'smash1':['КРУШИТЕЛЬ','РАЗБЕЙ ПЛАНЕТУ'],'smash2':['ГРОЗА ПЛАНЕТ','РАЗБЕЙ 100 ПЛАНЕТ'],'smash3':['КОНЕЦ СВЕТА','РАЗБЕЙ 1000 ПЛАНЕТ'],'strike1':['МОЛНИЯ','РАЗБЕЙ ПЛАНЕТУ УДАРОМ'],'strike2':['ГРОМОВЕРЖЕЦ','50 УДАРОВ ПО ПЛАНЕТАМ'],'combo':['КОМБО','3 ПЛАНЕТЫ ЗА 4 СЕКУНДЫ'],'parade':['ПАРАД ОТМЕНЯЕТСЯ','РАЗБЕЙ ВЕСЬ ПАРАД ПЛАНЕТ'],'comet1':['ЛОВЕЦ КОМЕТ','ПОЙМАЙ КОМЕТУ'],'comet2':['АСТРОНОМ','ПОЙМАЙ 30 КОМЕТ'],'gold':['ЗОЛОТАЯ ЛИХОРАДКА','ПОЙМАЙ ЗОЛОТОЙ АСТЕРОИД'],'nova':['ПОГОРЕЛЕЦ НАОБОРОТ','УЙДИ ОТ 5 СВЕРХНОВЫХ'],'heal':['КАК НОВЕНЬКИЙ','ЗАЛЕЧИ 10 ТРЕЩИН'],'sun':['ДА БУДЕТ СВЕТ','ДОРАСТИ ДО СОЛНЦА'],'galaxy':['ЗВЁЗДНЫЙ ДОМ','ДОРАСТИ ДО ГАЛАКТИКИ'],'universe':['ВСЁ СУЩЕЕ','ДОРАСТИ ДО ВСЕЛЕННОЙ'],'endless':['И ДАЛЬШЕ!','ДОРАСТИ ДО БЕСКОНЕЧНОСТИ'],'clean':['НИ ЦАРАПИНЫ','СТАНЬ СОЛНЦЕМ БЕЗ УДАРОВ'],'long':['ДОЛГОЖИТЕЛЬ','10 МИНУТ В ОДНОЙ ПАРТИИ'],'boss1':['ОХОТНИК НА БОССОВ','ПОБЕДИ БОССА'],'boss2':['ГРОЗА БОССОВ','ПОБЕДИ 10 БОССОВ'],'king':['ПЕРЕВОРОТ','ПОБЕДИ КОРОЛЯ'],'runs':['ЕЩЁ РАЗОЧЕК','СЫГРАЙ 25 ПАРТИЙ'],'tree1':['ПЕРВЫЙ ШАГ','ОТКРОЙ УЛУЧШЕНИЕ'],'tree2':['САДОВНИК','ОТКРОЙ 32 УЛУЧШЕНИЯ'],'tree3':['ХОЗЯИН ГАЛАКТИКИ','ОТКРОЙ ВСЁ ДРЕВО']},
-    how: ['ВЕДИ ПАЛЬЦЕМ ИЛИ МЫШЬЮ И СОБИРАЙ КАМНИ. НАБЕРЁШЬ ПОЛОСКУ - ВЫРАСТЕШЬ','ПЛАНЕТЫ В ЗЕЛЁНОМ КРУГЕ МЕНЬШЕ ТЕБЯ. ВРЕЗАЙСЯ И СОБИРАЙ ОСКОЛКИ!','КРАСНЫЕ ОПАСНЫ. УВОРАЧИВАЙСЯ!','УДАР О КРАСНУЮ - ТРЕЩИНА. ВТОРОЙ УДАР - КОНЕЦ. КАМНИ ЛЕЧАТ ТРЕЩИНУ','СОБРАЛ 40 КАМНЕЙ - ЗАРЯД ГОТОВ. НАЖМИ НА КРАСНУЮ, И ОНА РАЗОБЬЁТСЯ','ЛОВИ КАМЕНЬ С ВОПРОСОМ: ОН НА ВРЕМЯ ДАСТ СЛУЧАЙНУЮ СИЛУ'],
+    how: ['ВЕДИ ПАЛЬЦЕМ ИЛИ МЫШЬЮ И СОБИРАЙ КАМНИ. НАБЕРЁШЬ ПОЛОСКУ - ВЫРАСТЕШЬ','ПЛАНЕТЫ В ЗЕЛЁНОМ КРУГЕ МЕНЬШЕ ТЕБЯ. ВРЕЗАЙСЯ И СОБИРАЙ ОСКОЛКИ!','КРАСНЫЕ ОПАСНЫ. ПЕРВЫЙ УДАР - ТРЕЩИНА, ВТОРОЙ - КОНЕЦ. КАМНИ ЛЕЧАТ ТРЕЩИНУ','СОБРАЛ 40 КАМНЕЙ - ЗАРЯД ГОТОВ. НАЖМИ НА КРАСНУЮ, И ОНА РАЗОБЬЁТСЯ','ЛОВИ КАМЕНЬ С ВОПРОСОМ: ОН НА ВРЕМЯ ДАСТ СЛУЧАЙНУЮ СИЛУ','УВЕРНИСЬ ОТ БОССА. ПРОМАХНУЛСЯ - ОН ОГЛУШЁН: СКОРЕЕ ВРЕЗАЙСЯ В НЕГО!'],
     formNotes: {'14':'ВОДОВОРОТ ТЯНЕТ ВСЁ К ТЕБЕ','18':'ТЫ ЗАМЕТНО БЫСТРЕЕ','22':'УДАР ЗАРЯЖАЕТСЯ ВДВОЕ БЫСТРЕЕ','25':'ТЫ ЗАМЕТНО БЫСТРЕЕ','29':'ПАУТИНА ТЯНЕТ ВСЁ К ТЕБЕ','33':'ТЫ ЗАМЕТНО БЫСТРЕЕ','36':'УДАР ЗАРЯЖАЕТСЯ ВДВОЕ БЫСТРЕЕ','40':'ТЫ ЗАМЕТНО БЫСТРЕЕ','43':'ВСЁ МЕЛКОЕ ЛЕТИТ К ТЕБЕ','45':'УДАР ЗАРЯЖАЕТСЯ ВДВОЕ БЫСТРЕЕ','47':'ДУМАЕШЬ, ЭТО ВСЁ?','50':'ТЫ ЗАМЕТНО БЫСТРЕЕ','53':'ВСЁ МЕЛКОЕ ЛЕТИТ К ТЕБЕ','55':'УДАР ЗАРЯЖАЕТСЯ ВДВОЕ БЫСТРЕЕ','58':'ТЫ ЗАМЕТНО БЫСТРЕЕ','59':'ТЫ ПРОШЁЛ ВСЕ ФОРМЫ. ДЕРЖИСЬ!'},
     tide: 'ПРИЛИВ! ВСЁ МЕЛКОЕ ЛЕТИТ К ТЕБЕ',
     double: 'ЗВЁЗДНЫЙ ЧАС! ПЫЛЬ И ОЧКИ ВДВОЙНЕ',
@@ -1300,7 +1300,7 @@ const TEXT = {
     nova: 'СВЕРХНОВАЯ! УЙДИ ИЗ КРУГА',
     boss_bull: 'БЫК! УЙДИ С ЕГО ДОРОГИ', boss_thrower: 'МЕТАТЕЛЬ! БЕРЕГИСЬ ПЛАНЕТ', boss_glutton: 'ОБЖОРА! НЕ ДАЙ СЕБЯ ЗАТЯНУТЬ', boss_ghost: 'ПРИЗРАК! УЙДИ ИЗ КРУГА', boss_king: 'КОРОЛЬ! ОН УМЕЕТ ВСЁ',
     bossHow: 'УВЕРНИСЬ, ПОТОМ ВРЕЖЬСЯ!', bossLife: 'ПОБЕДА! ПЛЮС ОДНА ЖИЗНЬ', bossDead: 'ПОБЕДА!', bossGone: 'УЛЕТЕЛ. ЕЩЁ ВСТРЕТИТЕСЬ!',
-    smashIt: 'РАЗБЕЙ!',
+    smashIt: 'РАЗБЕЙ!', bossOut: 'БОСС ОГЛУШЁН!', ramIt: 'ВРЕЖЬСЯ!', ramGood: 'ТАК ЕГО!',
     chargedTouch: 'ЗАРЯД ГОТОВ! НАЖМИ НА КРАСНУЮ',
     chargedMouse: 'ЗАРЯД ГОТОВ! КЛИКНИ ПО КРАСНОЙ',
     noTarget: 'НЕТ КРАСНЫХ РЯДОМ',
@@ -1358,7 +1358,7 @@ const TEXT = {
     traits: ['BUT THIS IS ONLY THE START!', 'YOUR PULL IS STRONGER', 'YOU ARE FASTER', 'SMALL THINGS FLY TO YOU', 'AND STILL NOT THE END!'],
     forms: ['CIGAR','SOMBRERO','WHIRLPOOL','BLACK EYE','SUNFLOWER','ANDROMEDA','PINWHEEL','ANTENNAE','CARTWHEEL','TADPOLE','MESSIER 87','ALCYONEUS','TWIN GALAXY','QUASAR','GALAXY CLUSTER','SUPERCLUSTER','GREAT WALL','COSMIC WEB','DARK MATTER','DARK ENERGY','UNIVERSE','WORMHOLE','MIRROR WORLD','MULTIVERSE','BIG BANG','DAWN OF TIME','TIME LOOP','SUPERSTRING','FIFTH DIMENSION','TENTH DIMENSION','HEART OF THE VOID','WORLD EATER','WORLD MAKER','THE ABSOLUTE','ETERNITY','INFINITY','INFINITY PLUS ONE','END OF THE ROAD','NOPE, KEEP GOING','BIGGEST EVER','EVEN BIGGER','WAY TOO BIG','DOES NOT FIT THE SCREEN','PHYSICISTS IN SHOCK','SPACE BEGS FOR MERCY','YOU WERE HERE','DEV DID NOT EXPECT THIS','THE REAL END'],
     medals: {'rocks1':['FIRST CRUMBS','COLLECT 200 ROCKS'],'rocks2':['COLLECTOR','COLLECT 3000 ROCKS'],'rocks3':['VACUUM CLEANER','COLLECT 20000 ROCKS'],'smash1':['SMASHER','SMASH A PLANET'],'smash2':['PLANET MENACE','SMASH 100 PLANETS'],'smash3':['DOOMSDAY','SMASH 1000 PLANETS'],'strike1':['LIGHTNING','SMASH A PLANET WITH A STRIKE'],'strike2':['THUNDERER','50 STRIKES'],'combo':['COMBO','3 PLANETS IN 4 SECONDS'],'parade':['PARADE CANCELLED','SMASH A WHOLE PLANET PARADE'],'comet1':['COMET CATCHER','CATCH A COMET'],'comet2':['ASTRONOMER','CATCH 30 COMETS'],'gold':['GOLD RUSH','CATCH THE GOLDEN ASTEROID'],'nova':['TOO COOL TO BURN','ESCAPE 5 SUPERNOVAS'],'heal':['GOOD AS NEW','HEAL 10 CRACKS'],'sun':['LET THERE BE LIGHT','GROW INTO THE SUN'],'galaxy':['STAR HOME','GROW INTO A GALAXY'],'universe':['EVERYTHING','GROW INTO THE UNIVERSE'],'endless':['AND BEYOND!','GROW INTO INFINITY'],'clean':['NOT A SCRATCH','BECOME THE SUN WITHOUT A HIT'],'long':['LONG LIFE','10 MINUTES IN ONE RUN'],'boss1':['BOSS HUNTER','BEAT A BOSS'],'boss2':['BOSS MENACE','BEAT 10 BOSSES'],'king':['REVOLUTION','BEAT THE KING'],'runs':['ONE MORE GO','PLAY 25 RUNS'],'tree1':['FIRST STEP','UNLOCK AN UPGRADE'],'tree2':['GARDENER','UNLOCK 32 UPGRADES'],'tree3':['GALAXY KEEPER','UNLOCK THE WHOLE TREE']},
-    how: ['DRAG OR MOVE THE MOUSE AND COLLECT ROCKS. FILL THE BAR TO GROW','PLANETS IN A GREEN RING ARE SMALLER THAN YOU. RAM THEM AND GRAB THE PIECES!','RED ONES ARE DANGEROUS. DODGE THEM!','HIT A RED ONE AND YOU CRACK. HIT AGAIN AND IT IS OVER. ROCKS HEAL CRACKS','40 ROCKS CHARGE A STRIKE. TAP A RED ONE AND IT SHATTERS','CATCH THE ROCK WITH A QUESTION MARK: IT GIVES A RANDOM POWER FOR A WHILE'],
+    how: ['DRAG OR MOVE THE MOUSE AND COLLECT ROCKS. FILL THE BAR TO GROW','PLANETS IN A GREEN RING ARE SMALLER THAN YOU. RAM THEM AND GRAB THE PIECES!','DODGE THE RED ONES. ONE HIT CRACKS YOU, THE NEXT ONE ENDS IT. ROCKS HEAL CRACKS','40 ROCKS CHARGE A STRIKE. TAP A RED ONE AND IT SHATTERS','CATCH THE ROCK WITH A QUESTION MARK: IT GIVES A RANDOM POWER FOR A WHILE','DODGE THE BOSS. WHEN IT MISSES, IT IS STUNNED: RAM IT QUICKLY!'],
     formNotes: {'14':'THE WHIRLPOOL PULLS THINGS TO YOU','18':'YOU ARE MUCH FASTER','22':'STRIKES CHARGE TWICE AS FAST','25':'YOU ARE MUCH FASTER','29':'THE WEB PULLS THINGS TO YOU','33':'YOU ARE MUCH FASTER','36':'STRIKES CHARGE TWICE AS FAST','40':'YOU ARE MUCH FASTER','43':'SMALL THINGS FLY TO YOU','45':'STRIKES CHARGE TWICE AS FAST','47':'THINK THAT IS ALL?','50':'YOU ARE MUCH FASTER','53':'SMALL THINGS FLY TO YOU','55':'STRIKES CHARGE TWICE AS FAST','58':'YOU ARE MUCH FASTER','59':'YOU HAVE SEEN EVERY FORM. HOLD ON!'},
     tide: 'HIGH TIDE! ROCKS FLY TO YOU',
     double: 'STAR HOUR! DOUBLE DUST AND SCORE',
@@ -1368,7 +1368,7 @@ const TEXT = {
     nova: 'SUPERNOVA! LEAVE THE CIRCLE',
     boss_bull: 'THE BULL! GET OUT OF ITS WAY', boss_thrower: 'THE THROWER! DODGE ITS PLANETS', boss_glutton: 'THE GLUTTON! RESIST ITS PULL', boss_ghost: 'THE GHOST! LEAVE THE CIRCLE', boss_king: 'THE KING! IT KNOWS EVERY TRICK',
     bossHow: 'DODGE, THEN RAM IT!', bossLife: 'VICTORY! PLUS ONE LIFE', bossDead: 'VICTORY!', bossGone: 'IT GOT AWAY. SEE YOU SOON!',
-    smashIt: 'SMASH!',
+    smashIt: 'SMASH!', bossOut: 'BOSS IS STUNNED!', ramIt: 'RAM IT!', ramGood: 'NICE HIT!',
     chargedTouch: 'CHARGED! TAP A RED PLANET',
     chargedMouse: 'CHARGED! CLICK A RED PLANET',
     noTarget: 'NO RED ONES NEARBY',
@@ -2470,11 +2470,15 @@ function react(events) {
       banner = { text: T[e.many ? (e.kind === 'double' ? 'triple' : 'comets') : e.kind], color: { shower: C.gold, comet: C.cyan, bolide: C.red, nova: C.red, gold: C.gold, double: C.gold, tide: VIOLET, parade: C.green }[e.kind], until: now + 2600 };
     } else if (e.type === 'boss') {
       sfx.boss(); if (!reduced) shake = Math.max(shake, 6);
-      banner = { text: T['boss_' + e.kind], color: C.red, until: now + 3200, next: (meta.stat.boss ?? 0) < 2 ? { text: T.bossHow, color: C.gold } : null };
+      banner = { text: T['boss_' + e.kind], color: C.red, until: now + 3200, next: bossNew() ? { text: T.bossHow, color: C.gold } : null };
     } else if (e.type === 'bossAct') {
       ({ aim: sfx.aim, charge: sfx.bossDash, shot: sfx.shot, hide: sfx.vanish, land: sfx.split, pull: sfx.hole, dizzy: sfx.dizzy })[e.act]?.();
+      if (e.act === 'dizzy' && bossNew()) banner = { text: T.bossOut, color: C.green, until: now + 2200, big: true };
       if (e.act === 'land') { if (!reduced) shake = Math.max(shake, 6); rings.push({ r: 10, to: 60, life: 1, color: C.red, x: e.x, y: e.y }); burst(x, y, ['#ffffff', C.red], 24, 120, 0.5); }
     } else if (e.type === 'bossRam') {
+      if (bossNew()) floats.push({ text: T.ramGood, x, y: y - 14, life: 1.4, color: C.green, scale: 2 });
+      if (banner?.text === T.bossOut) banner = null;
+      meta.rams = (meta.rams ?? 0) + 1; saveMeta();
       if (!reduced) shake = Math.max(shake, 9); flash = Math.max(flash, 0.25);
       burst(x, y, ['#ffffff', C.green, C.gold], 46, 190, 0.7); rings.push({ r: 8, to: 74, life: 1.1, color: C.green, x: e.x, y: e.y });
     } else if (e.type === 'bossHit') {
@@ -2846,6 +2850,8 @@ function drawBossMark() {
   }
   ctx.globalAlpha = 1;
 }
+// Подсказки про босса, пока игрок сам не протаранит его несколько раз. Победы не в счёт: до 0.20 побеждали иначе
+const bossNew = () => (meta.rams ?? 0) < 4;
 function drawBoss(ahead) {
   const b = game.boss;
   if (!b || b.hidden) return;
@@ -2854,7 +2860,7 @@ function drawBoss(ahead) {
   // За экраном на босса показывает большая стрелка
   if (x < -r || y < -r || x > VW + r || y > VH + r) {
     const a = Math.atan2(y - VH / 2, x - CX), mx = clamp(x, 16, VW - 16), my = clamp(y, 16, VH - 16);
-    for (let i = 0; i < 9; i++) for (let q = -i; q <= i; q++) rect(mx - Math.cos(a) * i * 1.6 - Math.sin(a) * q - 1, my - Math.sin(a) * i * 1.6 + Math.cos(a) * q - 1, 2, 2, C.red);
+    for (let i = 0; i < 9; i++) for (let q = -i; q <= i; q++) rect(mx - Math.cos(a) * i * 1.6 - Math.sin(a) * q - 1, my - Math.sin(a) * i * 1.6 + Math.cos(a) * q - 1, 2, 2, b.act === 'dizzy' ? C.green : C.red);
     return;
   }
   if (b.act === 'charge') for (let i = 3; i > 0; i--) { ctx.globalAlpha = 0.32 - i * 0.08; sprite(bossFace(b.kind, r, true, BOSS_TINT[b.kind]), x - b.dx * i * 13, y - b.dy * i * 13, k); }
@@ -2882,7 +2888,13 @@ function drawBoss(ahead) {
       rect(sx - 3, sy - 1, 7, 3, c); rect(sx - 1, sy - 3, 3, 7, c);
     }
     if (open) { const p = reduced ? 0 : Math.round(Math.abs(Math.sin(now / 160)) * 3); dots(x, y, r * k + 7 + p, 26, C.green, now / 700, 3); }
-    if (open && (meta.stat.boss ?? 0) < 3) text(T.smashIt, x, y + r * k + 14 > VH - 20 ? y - r * k - 34 : y + r * k + 14, C.green, { align: 'center', shadow: C.black, scale: 2 });
+    const low = y + r * k + 14 <= VH - 20; // надпись под боссом, а у нижнего края над ним
+    if (bossNew()) {
+      // Зелёные галочки бегут от игрока к боссу: видно, куда лететь
+      const [px, py] = toScreen(game.x, game.y), dx = x - px, dy = y - py, l = Math.hypot(dx, dy) || 1, ux = dx / l, uy = dy / l, from = radiusOf(game.stage) * zoom * k + 9, to = l - r * k - 12 - (Math.abs(uy) > 0.5 && (uy < 0) === low ? 24 : 0);
+      for (let d = from + (reduced ? 6 : (now / 14) % 16); d < to; d += 16) for (let q = -5; q <= 5; q++) { const f = d - Math.abs(q); rect(px + ux * f - uy * q - 1, py + uy * f + ux * q - 1, 2, 2, C.green); }
+    }
+    if (open && bossNew()) text(T.ramIt, clamp(x, textWidth(T.ramIt, 2) / 2 + 4, VW - textWidth(T.ramIt, 2) / 2 - 4), low ? y + r * k + 14 : y - r * k - 34, C.green, { align: 'center', shadow: C.black, scale: 2 });
   }
   // Метателя окружают камни, а перед броском видна планета, которая сейчас полетит
   if (b.kind === 'thrower') for (let i = 0; i < 7; i++) { const q = (i / 7) * TAU + (reduced ? 0 : now / 1100); sprite(rock(4 + (i % 3), i % 5, q), x + Math.cos(q) * r * 1.35 * k, y + Math.sin(q) * r * 1.35 * k); }
@@ -3032,7 +3044,7 @@ function drawHud() {
     else if (game.stage === 0 && game.total < 4) msg = [T.hintEat, C.text];
   }
   if (msg && !game.over) {
-    const big = msg[2] && textWidth(msg[0], 2) < VW - 10, w2 = textWidth(msg[0], big ? 2 : 1), my = Math.round(VH * 0.24);
+    const big = msg[2] && textWidth(msg[0], 2) < VW - 10, w2 = textWidth(msg[0], big ? 2 : 1), my = Math.round(VH * (msg[0] === T.bossOut && game.boss?.y < game.y ? 0.58 : 0.24)); // босса надпись не закрывает
     ctx.globalAlpha = 0.6; rect(CX - w2 / 2 - 6, my - 5, w2 + 12, big ? 24 : 17, C.bg); ctx.globalAlpha = 1;
     text(msg[0], CX, my, msg[1], { align: 'center', scale: big ? 2 : 1 });
   }
@@ -3336,9 +3348,12 @@ function drawHow() {
     frame(CX - 104, ry, 208, 41, C.panel, C.line);
     if (i === 0) { for (let q = 0; q < 3; q++) sprite(rock(4, q, rot), x - 13 + q * 5, cy - 11 + q * 9); drawBody(1, x + 6, cy, 9, { rot, rim: '#dff6ff' }); }
     else if (i === 1) { drawBody(2, x, cy, 9, { rot }); dots(x, cy, 14, 14, C.green, now / 900, 2); }
-    else if (i === 2) drawBody(6, x, cy, 13, { rot, rim: '#ff4d6a' });
-    else if (i === 3) { drawBody(3, x, cy, 12, { rot, rim: '#ffd24a' }); drawCrack(x, cy, 12, 0.3, '#ff4d6a', '#ffe08a'); }
-    else if (i === 5) drawFind({}, x, cy, 9);
+    else if (i === 2) { drawBody(6, x - 7, cy, 11, { rot, rim: '#ff4d6a' }); drawBody(3, x + 11, cy + 6, 7, { rot, rim: '#ffd24a' }); drawCrack(x + 11, cy + 6, 7, 0.3, '#ff4d6a', '#ffe08a'); }
+    else if (i === 4) drawFind({}, x, cy, 9);
+    else if (i === 5) {
+      for (const [q, w] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) sprite(bossFace('bull', 11, false, C.green), x + q, cy + 1 + w);
+      sprite(bossFace('bull', 11, false), x, cy + 1); dots(x, cy + 1, 17, 18, C.green, now / 900, 2);
+    }
     else { sprite(silhouette(16, '#5a3f10'), x, cy); dots(x, cy, 16, 34, C.gold, 0, 2); icon('strike', x - 9, cy - 9, 2); }
     const lines = wrapText(line, 156);
     lines.forEach((s, k) => text(s, CX - 58, cy - lines.length * 5 + 1 + k * 10, C.text));
